@@ -29,7 +29,7 @@ hooks()->add_action('app_customers_portal_footer', 'recruitment_portal_add_foote
 hooks()->add_action('forms_head', 'forms_add_head_components');
 hooks()->add_action('forms_footer', 'forms_add_footer_components');
 
-define('RE_REVISION', 117);
+define('RE_REVISION', 129);
 
 /**
  * Register activation module hook
@@ -58,7 +58,7 @@ register_language_files(RECRUITMENT_MODULE_NAME, [RECRUITMENT_MODULE_NAME]);
 function recruitment_module_init_menu_items() {
 
 	$CI = &get_instance();
-	if (has_permission('recruitment', '', 'view') && (is_admin() || in_the_department('HR Recruitment'))) {
+	if (recruitment_can_show_recruitment_menu()) {
 		$CI->app_menu->add_sidebar_menu_item('recruitment', [
 			'name' => _l('recruitment'),
 			'icon' => 'fa fa-address-book',

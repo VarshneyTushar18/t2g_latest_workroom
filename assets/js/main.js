@@ -3265,6 +3265,13 @@ function initDataTable(
       ? []
       : fnserverparams;
 
+  if (typeof notsearchable === "undefined") {
+    notsearchable = [];
+  }
+  if (typeof notsortable === "undefined") {
+    notsortable = [];
+  }
+
   // If not order is passed order by the first column
   if (typeof defaultorder == "undefined") {
     defaultorder = [[0, "asc"]];
@@ -6380,6 +6387,11 @@ function task_form_handler(form) {
       response = JSON.parse(response);
       if (response.success === true || response.success == "true") {
         alert_float("success", response.message);
+      } else {
+        alert_float("warning", response.message || app.lang.something_went_wrong);
+        $("#_task_modal").find('button[type="submit"]').prop("disabled", false);
+        $("#_task_modal input[type=file]").prop("disabled", false);
+        return false;
       }
 
       if (window._timer_id) {

@@ -1,5 +1,4 @@
 <?php
-
 defined('BASEPATH') or exit('No direct script access allowed');
 
 function t2g_apex_render_manager_tab_switch()
@@ -89,9 +88,9 @@ function t2g_apex_render_manager_team_dashboard($d)
 <p class="text-sm text-slate-500 mt-1">Overview of your team&apos;s activities and performance.</p>
 </div>
 <div class="flex items-center gap-2">
-<select class="apex-team-period text-xs border border-slate-200 rounded-lg px-3 py-2 bg-white text-slate-600" disabled aria-label="Period">
+<!-- <select class="apex-team-period text-xs border border-slate-200 rounded-lg px-3 py-2 bg-white text-slate-600" disabled aria-label="Period">
 <option><?php echo html_escape($d['period_label'] ?? 'This Month'); ?></option>
-</select>
+</select> -->
 <button type="button" class="apex-team-refresh text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 bg-white text-blue-600 hover:bg-blue-50" onclick="window.location.reload()">Refresh</button>
 </div>
 </div>
@@ -156,7 +155,8 @@ foreach ($dept_filters as $dep) {
 </div>
 </div>
 <div class="apex-team-dt-wrap">
-<table class="table table-striped table-bordered table-hover apex-team-dt-table" id="apexTeamLiveTable">
+<table class="table table-striped table-bordered table-hover apex-team-dt-table" id="
+">
 <thead><tr>
 <th><?php echo html_escape(t2g_apex_table_heading('Employee')); ?></th>
 <th><?php echo html_escape(t2g_apex_table_heading('Department')); ?></th>

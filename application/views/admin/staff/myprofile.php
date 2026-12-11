@@ -69,6 +69,9 @@
                                         <?php } ?>
                                     </div>
                                     <?php } ?>
+                                    <div class="mtop15 mbot5">
+                                        <?php $this->load->view('admin/staff/includes/profile_leave_balance'); ?>
+                                    </div>
                                 </div>
                             </div>
                             <div class="tw-space-x-0.5">

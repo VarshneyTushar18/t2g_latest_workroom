@@ -124,10 +124,10 @@ foreach ($rResult as $aRow) {
             if ($aRow['doj']) {
                 $_data = $aRow['doj'];
             } else {
-                $_data = '<a class="btn btn-success btn-sm" candidate-id ="' . $aRow['id'] . '" '. (($aRow['recommendation'] != "selected") ? 'disabled':'onclick="open_joining(this);return false; "') .'>Select Joining</a>';
+                $_data = '<a class="btn btn-success btn-sm" candidate-id ="' . $aRow['id'] . '" '. (( (int) $aRow['status'] !== 6) ? 'disabled':'onclick="open_joining(this);return false; "') .'>Select Joining</a>';
             }
         } elseif ($aColumns[$i] == 'home_town') {
-            $_data = '<a class="btn btn-warning btn-sm" data-id ="' . $aRow['id'] . '" '. (($aRow['recommendation'] != "selected" || $aRow['doj'] == '') ? 'disabled':'onclick="send_link(this); return false;"') .'>Send Link</a>';
+            $_data = '<a class="btn btn-warning btn-sm" data-id ="' . $aRow['id'] . '" '. (((int) $aRow['status'] !== 6) ? 'disabled':'onclick="send_link(this); return false;"') .'>Send Link</a>';
         } elseif($i==9) {
             if ($aRow['token']) {
                 $_data = '<a class="btn btn-success btn-sm" onclick="copyButtonValue(this)">'. $aRow['token'] .'</a>'; 

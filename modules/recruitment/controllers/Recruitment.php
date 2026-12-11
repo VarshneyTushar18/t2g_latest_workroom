@@ -465,6 +465,7 @@ class recruitment extends AdminController
 	 */
 	public function candidate_profile()
 	{
+		recruitment_require_view_access();
 		if ($this->input->get('kanban')) {
 			$this->switch_kanban(0, true);
 		}
@@ -495,6 +496,7 @@ class recruitment extends AdminController
 
 	public function candidate_profile2()
 	{
+		recruitment_require_view_access();
 		if ($this->input->get('kanban')) {
 			$this->switch_kanban(0, true);
 		}
@@ -525,6 +527,15 @@ class recruitment extends AdminController
 	}
 	
 	public function fetch_candidates() {
+		if (!recruitment_user_can_view_module()) {
+			header('Content-Type: application/json');
+			echo json_encode([
+				'total'      => 0,
+				'candidates' => [],
+				'message'    => _l('access_denied'),
+			]);
+			die;
+		}
 		// Get page number and items per page from the request
 		$page = $this->input->post('page') ? $this->input->post('page') : 1; // Default to page 1 if not provided
 		$per_page = $this->input->post('per_page') ? $this->input->post('per_page') : 10; // Default to 10 items per page if not provided
@@ -535,8 +546,9 @@ class recruitment extends AdminController
 		// Fetch data using model
 		$data = $this->recruitment_model->get_candidates_paginated($page, $per_page, $search, $campaign_filter, $status_filter);
 
-		for($i = 0; $i < count($data['candidates']); $i++){
-			$data['candidates'][$i]['status'] = get_status_candidate($data['candidates'][$i]['status']);
+		for ($i = 0; $i < count($data['candidates']); $i++) {
+			$data['candidates'][$i]['status_id'] = (int) $data['candidates'][$i]['status'];
+			$data['candidates'][$i]['status'] = get_status_candidate($data['candidates'][$i]['status_id']);
 			$data['candidates'][$i]['token'] = $this->get_token_candidate($data['candidates'][$i]['email']);
 			$data['candidates'][$i]['recommendation'] = $this->get_recommendation_candidate($data['candidates'][$i]['id']);
 		}
@@ -559,6 +571,19 @@ class recruitment extends AdminController
 		return null; // Return null if no token is found
 	}
 	
+	public function send_candidate_onboarding_link()
+	{
+		if (!has_permission('recruitment', '', 'edit') && !is_admin()) {
+			echo json_encode(['success' => false, 'message' => _l('access_denied')]);
+			die;
+		}
+
+		$candidate_id = (int) $this->input->post('candidate_id');
+		$result = $this->recruitment_model->send_onboarding_link_for_candidate($candidate_id);
+		header('Content-Type: application/json');
+		echo json_encode($result);
+	}
+
 	function get_recommendation_candidate($id) {
 		$this->db->select('recommendation');
 		$this->db->from('tblrec_interview_feedback');
@@ -671,6 +696,15 @@ class recruitment extends AdminController
 	public function table_candidates()
 	{
 		if ($this->input->is_ajax_request()) {
+			if (!recruitment_user_can_view_module()) {
+				echo json_encode([
+					'draw'                 => (int) $this->input->post('draw'),
+					'iTotalRecords'        => 0,
+					'iTotalDisplayRecords' => 0,
+					'aaData'               => [],
+				]);
+				die;
+			}
 			$this->app->get_table_data(module_views_path('recruitment', 'candidate_profile/table_candidates'));
 		}
 	}
@@ -765,6 +799,7 @@ class recruitment extends AdminController
 	 */
 	public function interview_schedule($id = '')
 	{
+		recruitment_require_view_access();
 		$data['staffs'] = $this->staff_model->get('', ['active' => 1]);
 		$data['candidates'] = $this->recruitment_model->get_candidates();
 		$data['list_cd'] = $this->recruitment_model->get_list_cd();
@@ -782,35 +817,76 @@ class recruitment extends AdminController
 	 */
 	public function get_candidate_infor_change($candidate)
 	{
+		$candidate = (int) $candidate;
 		$infor = $this->recruitment_model->get_candidates($candidate);
-		echo json_encode([
-			'email' => $infor->email,
-			'phonenumber' => $infor->phonenumber,
-			'job_position' => $infor->job_position,
 
+		$this->db->where('candidate', $candidate);
+		$this->db->order_by('round', 'ASC');
+		$scheduled = $this->db->get(db_prefix() . 'rec_interview')->result_array();
+
+		$rounds = [];
+		$maxRound = 0;
+		foreach ($scheduled as $row) {
+			$roundNum = (int) $row['round'];
+			$maxRound = max($maxRound, $roundNum);
+			$rounds[] = [
+				'id'             => (int) $row['id'],
+				'round'          => $roundNum,
+				'interview_day'  => $row['interview_day'],
+				'from_time'      => $row['from_time'],
+				'to_time'        => $row['to_time'],
+				'interview_link' => $row['interview_link'],
+				'interviewers'   => $row['interviewer'],
+				'campaign'       => (int) $row['campaign'],
+			];
+		}
+
+		echo json_encode([
+			'email'         => $infor->email,
+			'phonenumber'   => $infor->phonenumber,
+			'job_position'  => $infor->job_position,
+			'rec_campaign'  => $infor->rec_campaign,
+			'scheduled_rounds' => $rounds,
+			'max_round'     => $maxRound,
 		]);
 	}
 
 
 	public function get_candidate_infor_change_edit($candidate, $round)
 	{
+		$candidate = (int) $candidate;
+		$round = (int) $round;
 		$infor = $this->recruitment_model->get_candidates($candidate);
 
-		$interview_data = $this->db->query("select * from tblrec_interview where candidate = $candidate and round = $round")->row();
+		$interview_data = $this->db->where('candidate', $candidate)
+			->where('round', $round)
+			->get(db_prefix() . 'rec_interview')
+			->row();
 
-		// print_r($interview_data); die;
+		if (!$interview_data) {
+			echo json_encode([
+				'email'        => $infor->email,
+				'phonenumber'  => $infor->phonenumber,
+				'job_position' => $infor->job_position,
+				'rec_campaign' => $infor->rec_campaign,
+				'found'        => false,
+			]);
+			die;
+		}
+
 		echo json_encode([
-			'email' => $infor->email,
-			'phonenumber' => $infor->phonenumber,
-			'job_position' => $infor->job_position,
-			'rec_campaign' => $infor->rec_campaign,
+			'email'          => $infor->email,
+			'phonenumber'    => $infor->phonenumber,
+			'job_position'   => $infor->job_position,
+			'rec_campaign'   => $infor->rec_campaign,
 			'interview_date' => $interview_data->interview_day,
-			'from' => $interview_data->from_time,
-			'to' => $interview_data->to_time,
-			'round' => $interview_data->round,
+			'from'           => $interview_data->from_time,
+			'to'             => $interview_data->to_time,
+			'round'          => $interview_data->round,
 			'interview_link' => $interview_data->interview_link,
-			'interviewers' => $interview_data->interviewer,
-			'id' => $interview_data->id
+			'interviewers'   => $interview_data->interviewer,
+			'id'             => $interview_data->id,
+			'found'          => true,
 		]);
 	}
 
@@ -830,36 +906,14 @@ class recruitment extends AdminController
 			// die;
 
 			if (empty($data['id'])) {
-				$roundIndices = recruitment_interview_schedule_round_indices($data);
-				foreach ($roundIndices as $idx) {
-					$roundNum = (int) ($data['round'][$idx] ?? ($idx + 1));
-					$this->db->where('candidate', (int) $data['candidate']);
-					$this->db->where('round', $roundNum);
-					if ($this->db->count_all_results(db_prefix() . 'rec_interview') > 0) {
-						set_alert('warning', 'Interview round ' . $roundNum . ' is already scheduled for this candidate.');
-						redirect(admin_url('recruitment/interview_schedule'));
-					}
+				$existingId = recruitment_resolve_existing_interview_schedule_id($data);
+				if ($existingId > 0) {
+					$data['id'] = $existingId;
 				}
+			}
 
-				$id = $this->recruitment_model->add_interview_schedules($data);
-				if ($id) {
-					try {
-						$this->recruitment_model->send_interview_email($data);
-						$this->recruitment_model->send_interview_email_to_user($data);
-					} catch (Throwable $e) {
-						log_message('error', 'Interview schedule email failed: ' . $e->getMessage());
-					}
-					$message = _l('added_successfully', _l('interview_schedule'));
-					set_alert('success', $message);
-				}
-				redirect(admin_url('recruitment/interview_schedule'));
-			} else {
-
-				// echo '<pre>';
-				// print_r( $data);
-				// die;
-
-				$id = $data['id'];
+			if (!empty($data['id'])) {
+				$id = (int) $data['id'];
 				unset($data['id']);
 
 				$success = $this->recruitment_model->update_interview_schedules($data, $id);
@@ -876,6 +930,19 @@ class recruitment extends AdminController
 				}
 				redirect(admin_url('recruitment/interview_schedule'));
 			}
+
+			$id = $this->recruitment_model->add_interview_schedules($data);
+			if ($id) {
+				try {
+					$this->recruitment_model->send_interview_email($data);
+					$this->recruitment_model->send_interview_email_to_user($data);
+				} catch (Throwable $e) {
+					log_message('error', 'Interview schedule email failed: ' . $e->getMessage());
+				}
+				$message = _l('added_successfully', _l('interview_schedule'));
+				set_alert('success', $message);
+			}
+			redirect(admin_url('recruitment/interview_schedule'));
 			die;
 		}
 	}
@@ -902,12 +969,51 @@ class recruitment extends AdminController
 	}
 
 	/**
+	 * Admin: delete all recruitment candidates (not employees / tblstaff).
+	 */
+	public function purge_all_candidates()
+	{
+		if (!is_admin() && !has_permission('recruitment', '', 'delete')) {
+			access_denied('recruitment');
+		}
+
+		if (!$this->input->post('confirm_purge')) {
+			echo json_encode([
+				'success' => false,
+				'message' => 'Confirmation required (confirm_purge=1).',
+			]);
+			die;
+		}
+
+		$summary = $this->recruitment_model->purge_all_recruitment_candidates(true);
+
+		$ok = ($summary['staff_before'] ?? 0) === ($summary['staff_after'] ?? -1);
+
+		echo json_encode([
+			'success' => $ok,
+			'message' => 'Removed ' . (int) ($summary['candidates'] ?? 0) . ' candidate(s) and '
+				. (int) ($summary['interviews'] ?? 0) . ' interview schedule(s). Employee records unchanged.',
+			'summary' => $summary,
+		]);
+		die;
+	}
+
+	/**
 	 * table interview
 	 * @return
 	 */
 	public function table_interview()
 	{
 		if ($this->input->is_ajax_request()) {
+			if (!recruitment_user_can_view_module()) {
+				echo json_encode([
+					'draw'                 => (int) $this->input->post('draw'),
+					'iTotalRecords'        => 0,
+					'iTotalDisplayRecords' => 0,
+					'aaData'               => [],
+				]);
+				die;
+			}
 			$this->app->get_table_data(module_views_path('recruitment', 'interview_schedule/table_interview'));
 		}
 	}
@@ -920,6 +1026,15 @@ class recruitment extends AdminController
 	public function interviewer_table()
 	{
 		if ($this->input->is_ajax_request()) {
+			if (!recruitment_user_can_view_module()) {
+				echo json_encode([
+					'draw'                 => (int) $this->input->post('draw'),
+					'iTotalRecords'        => 0,
+					'iTotalDisplayRecords' => 0,
+					'aaData'               => [],
+				]);
+				die;
+			}
 			$this->app->get_table_data(module_views_path('recruitment', 'interview_schedule/interviewer_table'));
 		}
 	}
@@ -2964,6 +3079,7 @@ class recruitment extends AdminController
 
 	public function view_interviews($id = '')
 	{
+		recruitment_require_view_access();
 		$data['staffs'] = $this->staff_model->get();
 		$data['candidates'] = $this->recruitment_model->get_candidates();
 		$data['list_cd'] = $this->recruitment_model->get_list_cd();
@@ -2983,7 +3099,7 @@ class recruitment extends AdminController
 		// echo 'value : ' . check_staff_is_interviewer() || is_admin();
 		// die;
 
-		if (check_staff_is_interviewer() || is_admin()) {
+		if (recruitment_can_submit_interview_feedback()) {
 
 			if ($this->input->get('candidate')) {
 				$id = $this->input->get('candidate');
@@ -3013,14 +3129,28 @@ class recruitment extends AdminController
 
 	public function add_feedback()
 	{
+		if (!recruitment_can_submit_interview_feedback()) {
+			access_denied('recruitment');
+		}
 
 		$this->load->helper('security');
 		$data = $this->input->post();
+		if (empty($data['candidate']) || !isset($data['round'])) {
+			set_alert('warning', 'Invalid feedback submission.');
+			redirect(admin_url('recruitment/interview_schedule'));
+		}
+
+		$recommendation = strtolower(trim((string) ($data['recommendation'] ?? '')));
+		if (!in_array($recommendation, recruitment_feedback_recommendation_allowed_values(), true)) {
+			set_alert('warning', 'Please choose Passed, Fail, Hold, or Shortlisted.');
+			redirect(admin_url('recruitment/feedback_form?candidate=' . (int) $data['candidate'] . '&round=' . (int) $data['round']));
+		}
+
+		$data['recommendation'] = $recommendation;
 		$id = $data['candidate'];
 		$data['added_from'] = get_staff_user_id();
 
-
-		$data['remarks'] = $this->security->xss_clean($data['remarks']);
+		$data['remarks'] = $this->security->xss_clean($data['remarks'] ?? '');
 
 		$this->recruitment_model->insert_update_feedback($data);
 

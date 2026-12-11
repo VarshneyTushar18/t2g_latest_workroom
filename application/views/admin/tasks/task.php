@@ -24,6 +24,7 @@
                       $rel_id   = isset($task) ? $task->rel_id : $this->input->get('rel_id');
                       $rel_type = isset($task) ? $task->rel_type : $this->input->get('rel_type');
                   }
+                  $is_new_task = !isset($task);
                    if (isset($task) && $task->billed == 1) {
                        echo '<div class="alert alert-success text-center no-margin">' . _l('task_is_billed', '<a href="' . admin_url('invoices/list_invoices/' . $task->invoice_id) . '" target="_blank">' . format_invoice_number($task->invoice_id)) . '</a></div><br />';
                    }
@@ -368,8 +369,8 @@
                                 $this->load->model('departments_model');
                                 $departments = $this->departments_model->get_staff_departments(get_staff_user_id());
                                 ?>
-                                <label for="task_deptid"><span class="text-danger">*</span><?php echo _l('department'); ?></label>
-                                <select name="task_deptid" id="task_deptid" class="selectpicker" data-width="100%" required>
+                                <label for="task_deptid"><?php echo _l('department'); ?></label>
+                                <select name="task_deptid" id="task_deptid" class="selectpicker" data-width="100%">
                                     <option value="">Select Department</option>
                                     <?php foreach ($departments as $department) { ?>
                                     <option value="<?php echo $department['departmentid']; ?>" <?php if (isset($task) && !empty($task->task_deptid) && $task->task_deptid == $department['departmentid']) {echo 'selected'; } ?>>
@@ -384,7 +385,7 @@
                             <div class="col-md-6">
                                 <div class="form-group select-placeholder>">
                                     <label for="assignees"><?php echo _l('task_single_assignees'); ?></label>
-                                    <select name="assignees[]" class="selectpicker" data-width="100%"
+                                    <select name="assignees[]" id="assignees" class="selectpicker" data-width="100%"
                                         data-none-selected-text="<?php echo _l('dropdown_non_selected_tex'); ?>"
                                         multiple data-live-search="true">
                                         <?php foreach ($members as $member) { ?>
@@ -491,14 +492,41 @@
 
         custom_fields_hyperlink();
 
-        appValidateForm($('#task-form'), {
+        var taskFormRules = {
             name: 'required',
-            startdate: 'required',			ṁ: 'required',
-			qty: 'required',
+            startdate: 'required',
+            qty: 'required',
             repeat_every_custom: {
                 min: 1
             },
-        }, task_form_handler);
+        };
+        var taskFormMessages = {};
+        <?php if ($is_new_task) { ?>
+        taskFormRules.hourly_rate = 'required';
+        taskFormRules.duedate = 'required';
+        taskFormRules.priority = 'required';
+        taskFormRules.rel_type = 'required';
+        taskFormRules.rel_id = 'required';
+        taskFormRules.task_deptid = 'required';
+        taskFormRules['assignees[]'] = 'required';
+        taskFormRules['followers[]'] = 'required';
+        taskFormMessages.hourly_rate = '<?php echo _l('task_hourly_rate_required'); ?>';
+        taskFormMessages.duedate = '<?php echo _l('task_duedate_required'); ?>';
+        taskFormMessages.rel_id = '<?php echo _l('task_project_required'); ?>';
+        taskFormMessages.task_deptid = '<?php echo _l('task_department_required'); ?>';
+        taskFormMessages['assignees[]'] = '<?php echo _l('task_assignees_required'); ?>';
+        taskFormMessages['followers[]'] = '<?php echo _l('task_followers_required'); ?>';
+        <?php } ?>
+
+        appValidateForm($('#task-form'), taskFormRules, task_form_handler, taskFormMessages);
+
+        <?php if ($is_new_task) { ?>
+        // Rule is assignees[] but label is for="assignees" (stable id for project JS).
+        var $assigneesLabel = $('#task-form label[for="assignees"]');
+        if ($assigneesLabel.length && $assigneesLabel.find('.req').length === 0) {
+            $assigneesLabel.prepend('<small class="req text-danger">* </small>');
+        }
+        <?php } ?>
 
         $('.rel_id_label').html(_rel_type.find('option:selected').text());
 

@@ -27,6 +27,7 @@ register_merge_fields('hr_profile/merge_fields/hr_contract_merge_fields');
 hooks()->add_filter('other_merge_fields_available_for', 'hr_contract_register_other_merge_fields');
 
 hooks()->add_action('admin_init', 'hr_profile_permissions');
+hooks()->add_action('admin_init', 'hr_profile_resignation_bootstrap');
 hooks()->add_action('app_admin_head', 'hr_profile_add_head_components');
 hooks()->add_action('app_admin_footer', 'hr_profile_load_js');
 hooks()->add_action('app_search', 'hr_profile_load_search');
@@ -37,7 +38,7 @@ hooks()->add_action('hr_profile_init', HR_PROFILE_MODULE_NAME . '_appint');
 hooks()->add_action('pre_activate_module', HR_PROFILE_MODULE_NAME . '_preactivate');
 hooks()->add_action('pre_deactivate_module', HR_PROFILE_MODULE_NAME . '_predeactivate');
 
-define('VERSION_HR_PROFILE', 107);
+define('VERSION_HR_PROFILE', 108);
 
 /**
  * Register activation module hook
@@ -558,6 +559,16 @@ function hr_profile_preactivate($module_name)
 			exit();
 		}
 	}
+}
+
+function hr_profile_resignation_bootstrap()
+{
+	$CI = &get_instance();
+	if (!$CI->db || !is_staff_logged_in()) {
+		return;
+	}
+	$CI->load->helper(HR_PROFILE_MODULE_NAME . '/hr_resignation');
+	hr_resignation_ensure_schema();
 }
 
 function hr_profile_predeactivate($module_name)

@@ -3,9 +3,29 @@ var addMoreInterviewsInputKey;
 var round_number = 1;
 (function ($) {
   "use strict";
-  initDataTable('.table-table_interview', admin_url + 'recruitment/table_interview');
+  var interviewScheduleTable = initDataTable(
+    '.table-table_interview',
+    admin_url + 'recruitment/table_interview',
+    [0],
+    [],
+    [],
+    [[0, 'desc']]
+  );
+  if (interviewScheduleTable) {
+    interviewScheduleTable.on('xhr.dt', function (e, settings, json) {
+      if (!json || typeof json.aaData === 'undefined') {
+        console.error('Interview schedule table: invalid server response', json);
+      }
+    });
+    interviewScheduleTable.on('error.dt', function (e, settings, techNote, message) {
+      console.error('Interview schedule DataTable error:', message);
+      $('.table-table_interview').closest('.table-loading, .dt-table-loading').removeClass(
+        'table-loading dt-table-loading'
+      );
+      $('.table-table_interview').removeClass('dt-table-loading');
+    });
+  }
   appValidateForm($('#interview_schedule-form'), {
-    campaign: 'required',
     candidate: 'required',
     position: 'required',
   }, function (form) {
@@ -22,10 +42,12 @@ var round_number = 1;
     });
     if (!roundsOk) {
       alert_float('warning', 'Please set interview date, from/to time, and at least one interviewer for each round.');
-      return false;
+      return;
     }
     $('#sm_btn').prop('disabled', true);
-    return true;
+    if (typeof form.submit === 'function') {
+      HTMLFormElement.prototype.submit.call(form);
+    }
   });
 
   init_recruitment_interview_schedules();
@@ -147,26 +169,36 @@ var round_number = 1;
 })(jQuery);
 var job_position;
 
+function reset_interview_round_block($block) {
+  $block.find('input[name^="interview_day"]').val('');
+  $block.find('input[name^="from_time"]').val('');
+  $block.find('input[name^="to_time"]').val('');
+  $block.find('textarea[name^="interview_link"]').val('');
+  $block.find('select[name^="interviewer"]').val([]).selectpicker('refresh');
+  $block.find('input[name^="round"]').val('1');
+  $block.find('#interview_heading').html('Round 1');
+  $block.find('button.remove_interviews').removeClass('remove_interviews btn-danger').addClass('new_interviews btn-success');
+  $block.find('button[name="add"] i').removeClass('fa-minus').addClass('fa-plus');
+}
+
 function new_interview_schedule() {
   "use strict";
   round_number = 1;
   $('.list_interviews').children(':not(:first)').remove();
+  addMoreInterviewsInputKey = $('.list_interviews #interviews-item').length;
+  reset_interview_round_block($('.list_interviews #interviews-item').first());
   $('#interview_schedules_modal').modal('show');
   $('.add-title').removeClass('hide');
   $('.edit-title').addClass('hide');
   $('#additional_interview').html('');
 
   $('select[id="candidate"]').val('').change();
-  $('select[id="interviewer"]').val('').change();
-  $('input[id="is_name"]').val('').change();
-  $('input[id="from_time"]').val('');
-  $('input[id="to_time"]').val('');
   $('select[id="campaign"]').val('').change();
   job_position = '';
   $('input[id="email"]').val('');
   $('input[id="phonenumber"]').val('');
-
-  // $('input[name="edit"]').val('');
+  $('input[name="position"]').val('');
+  $('select[id="position"]').val('').selectpicker('refresh');
 
   $('input[name="id"]').val('');
 
@@ -234,7 +266,7 @@ function edit_interview(round, id) {
 
     $('select[name="interviewer[0][]"]').val(interviewer_array).change();
 
-
+    addMoreInterviewsInputKey = $('.list_interviews #interviews-item').length;
 
   });
 
@@ -349,6 +381,49 @@ function toggle_small_view_interview_schedules(table, main_data) {
   $(main_data).toggleClass('hide');
   $(window).trigger('resize');
 }
+function fillInterviewRoundBlock($block, roundData) {
+  var roundNum = parseInt(roundData.round, 10) || 1;
+  $block.find('#interview_heading, .interview_heading').first().html('Round ' + roundNum);
+  $block.find('input[name^="interview_day"]').val(roundData.interview_day || '');
+  $block.find('input[name^="from_time"]').val(roundData.from_time || '');
+  $block.find('input[name^="to_time"]').val(roundData.to_time || '');
+  $block.find('textarea[name^="interview_link"]').val(roundData.interview_link || '');
+  $block.find('input[name^="round"]').val(roundNum);
+  var interviewers = (roundData.interviewers || '').toString().split(',').filter(function (id) {
+    return id && id !== '0';
+  });
+  $block.find('select[name^="interviewer"]').val(interviewers);
+  if ($block.find('select[name^="interviewer"]').length) {
+    $block.find('select[name^="interviewer"]').selectpicker('refresh');
+  }
+}
+
+function populateScheduledInterviewRounds(response) {
+  $('.list_interviews').find('#interviews-item').not(':first').remove();
+  addMoreInterviewsInputKey = 1;
+  reset_interview_round_block($('.list_interviews #interviews-item').first());
+  $('input[name="id"]').val('');
+
+  var rounds = response.scheduled_rounds || [];
+  if (!rounds.length) {
+    round_number = 1;
+    return;
+  }
+
+  fillInterviewRoundBlock($('.list_interviews #interviews-item').first(), rounds[0]);
+
+  for (var i = 1; i < rounds.length; i++) {
+    $('.list_interviews .new_interviews').first().trigger('click');
+    var $block = $('.list_interviews #interviews-item').eq(i);
+    fillInterviewRoundBlock($block, rounds[i]);
+  }
+
+  round_number = parseInt(response.max_round, 10) || rounds[rounds.length - 1].round;
+  if (rounds.length === 1) {
+    $('input[name="id"]').val(rounds[0].id);
+  }
+}
+
 function candidate_infor_change(invoker) {
   "use strict";
   // var result = invoker.name.match(/\d/g);
@@ -363,18 +438,23 @@ function candidate_infor_change(invoker) {
     $('input[name="email"]').val('');
     $('input[name="phonenumber"]').val('');
     $('input[name="position"]').val('');
+    populateScheduledInterviewRounds({ scheduled_rounds: [], max_round: 0 });
 
   } else {
     $.post(admin_url + 'recruitment/get_candidate_infor_change/' + invoker.value).done(function (response) {
       response = JSON.parse(response);
 
 
-      $('input[name="email').val(response.email);
+      $('input[name="email"]').val(response.email);
       $('input[name="phonenumber"]').val(response.phonenumber);
       $('#position').val(response.job_position).change();
       $('input[name="position"]').val(response.job_position);
 
+      if (response.rec_campaign) {
+        $('select[name="campaign"]').val(response.rec_campaign).selectpicker('refresh');
+      }
 
+      populateScheduledInterviewRounds(response);
     });
     // $.post(admin_url + 'recruitment/check_time_interview', data).done(function (response) {
     //   response = JSON.parse(response);

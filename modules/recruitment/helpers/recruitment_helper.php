@@ -1111,6 +1111,182 @@ function get_all_feedback_of_candidate($id)
 }
 
 /**
+ * Datatable WHERE fragment for the interview schedule list.
+ *
+ * Completed rounds are removed from tblrec_interview when feedback is saved
+ * (see Recruitment_model::insert_update_feedback). Do not hide rows that still
+ * exist only because older feedback exists for the same round (re-scheduled
+ * interviews after Shortlisted / Passed / etc.).
+ */
+function recruitment_interview_schedule_without_feedback_sql()
+{
+    return '';
+}
+
+/**
+ * Interviewer / HR feedback choices (stored in tblrec_interview_feedback.recommendation).
+ *
+ * @return array<int, array{field_val: string, field_label: string}>
+ */
+function recruitment_feedback_recommendation_options()
+{
+    return [
+        ['field_val' => 'passed', 'field_label' => 'Passed'],
+        ['field_val' => 'fail', 'field_label' => 'Fail'],
+        ['field_val' => 'hold', 'field_label' => 'Hold'],
+        ['field_val' => 'shortlisted', 'field_label' => 'Shortlisted'],
+    ];
+}
+
+/**
+ * @return string[]
+ */
+function recruitment_feedback_recommendation_allowed_values()
+{
+    return array_column(recruitment_feedback_recommendation_options(), 'field_val');
+}
+
+function recruitment_normalize_feedback_recommendation($value)
+{
+    $value = strtolower(trim((string) $value));
+    $map = [
+        'rejected' => 'fail',
+        'onhold' => 'hold',
+        'selected' => 'shortlisted',
+        'recommended' => 'passed',
+    ];
+
+    return $map[$value] ?? $value;
+}
+
+function recruitment_feedback_recommendation_label($value)
+{
+    $value = recruitment_normalize_feedback_recommendation($value);
+    foreach (recruitment_feedback_recommendation_options() as $option) {
+        if ($option['field_val'] === $value) {
+            return $option['field_label'];
+        }
+    }
+
+    $legacy = [
+        'selected' => 'Shortlisted',
+        'onhold' => 'Hold',
+        'shortlisted' => 'Shortlisted',
+        'recommended' => 'Passed',
+        'rejected' => 'Fail',
+        'passed' => 'Passed',
+        'fail' => 'Fail',
+        'hold' => 'Hold',
+    ];
+
+    return $legacy[$value] ?? ucfirst($value);
+}
+
+/**
+ * Map feedback recommendation to tblrec_candidate.status.
+ *
+ * @return int|null null = do not change status
+ */
+function recruitment_candidate_status_from_feedback($recommendation)
+{
+    switch (recruitment_normalize_feedback_recommendation($recommendation)) {
+        case 'passed':
+            return 3;
+        case 'fail':
+            return 7;
+        case 'hold':
+            return 8;
+        case 'shortlisted':
+            return 6;
+        default:
+            return null;
+    }
+}
+
+function recruitment_can_submit_interview_feedback($staff_id = '')
+{
+    if ($staff_id === '') {
+        $staff_id = get_staff_user_id();
+    }
+
+    return is_admin()
+        || (function_exists('in_the_department') && in_the_department('HR'))
+        || check_staff_is_interviewer($staff_id);
+}
+
+/**
+ * Recruitment module view (candidates, schedules, lists).
+ */
+function recruitment_user_can_view_module($staff_id = '')
+{
+    if (is_admin($staff_id)) {
+        return true;
+    }
+
+    if (function_exists('in_the_department') && in_the_department('HR')) {
+        return true;
+    }
+
+    return has_permission('recruitment', $staff_id, 'view')
+        || has_permission('recruitment', $staff_id, 'create')
+        || has_permission('recruitment', $staff_id, 'edit');
+}
+
+/**
+ * HR / admin see every candidate and every scheduled interview (not interviewer-only rows).
+ */
+function recruitment_staff_sees_all_interview_schedules($staff_id = '')
+{
+    if ($staff_id === '') {
+        $staff_id = get_staff_user_id();
+    }
+
+    if (is_admin($staff_id)) {
+        return true;
+    }
+
+    if (!recruitment_user_can_view_module($staff_id)) {
+        return false;
+    }
+
+    return function_exists('in_the_department') && in_the_department('HR');
+}
+
+/**
+ * Sidebar + main recruitment area access.
+ */
+function recruitment_can_show_recruitment_menu()
+{
+    if (is_admin()) {
+        return true;
+    }
+
+    if (!has_permission('recruitment', '', 'view')) {
+        return false;
+    }
+
+    // HR, HR Ops, HR Recruitment, etc.
+    if (function_exists('in_the_department') && in_the_department('HR')) {
+        return true;
+    }
+
+  // Other roles explicitly granted recruitment view (non-HR recruiters / managers).
+    return true;
+}
+
+/**
+ * @return void
+ */
+function recruitment_require_view_access()
+{
+    if (recruitment_user_can_view_module()) {
+        return;
+    }
+
+    access_denied('recruitment');
+}
+
+/**
  * Load PhpSpreadsheet autoloader (local vendor tree or Composer).
  */
 function recruitment_load_phpspreadsheet_autoload()
@@ -1255,6 +1431,75 @@ function recruitment_merge_cv_upload_data($data, $uploaded)
  * @param array<string, mixed> $data
  * @return int[]
  */
+/**
+ * Resolve a datatable row value when MySQL aliases / duplicate column names differ.
+ *
+ * @param array<string, mixed> $aRow
+ */
+function recruitment_interview_datatable_row_value(array $aRow, string $column)
+{
+    if (array_key_exists($column, $aRow)) {
+        return $aRow[$column];
+    }
+
+    if (stripos($column, ' as ') !== false) {
+        $alias = trim(substr($column, stripos($column, ' as ') + 4));
+        if ($alias !== '' && array_key_exists($alias, $aRow)) {
+            return $aRow[$alias];
+        }
+        $column = trim(substr($column, 0, stripos($column, ' as ')));
+        if (array_key_exists($column, $aRow)) {
+            return $aRow[$column];
+        }
+    }
+
+    $aliases = [
+        'tblrec_interview.id' => ['id', 'tblrec_interview.id', 'schedule_id'],
+        'tblrec_interview.id as schedule_id' => ['schedule_id', 'id', 'tblrec_interview.id'],
+        'tblrec_interview.added_date' => ['added_date', 'tblrec_interview.added_date'],
+        'recruiter_staff_id' => ['recruiter_staff_id', 'tblrec_candidate.added_from'],
+        'scheduled_by_staff_id' => ['scheduled_by_staff_id', 'tblrec_interview.added_from'],
+        'tblrec_candidate.added_from' => ['recruiter_staff_id', 'tblrec_candidate.added_from'],
+        'tblrec_interview.added_from' => ['scheduled_by_staff_id', 'tblrec_interview.added_from'],
+    ];
+
+    foreach ($aliases[$column] ?? [] as $key) {
+        if (array_key_exists($key, $aRow)) {
+            return $aRow[$key];
+        }
+    }
+
+    return '';
+}
+
+/**
+ * If form POST is a single-round schedule and that round already exists, update it.
+ *
+ * @param array<string, mixed> $data
+ */
+function recruitment_resolve_existing_interview_schedule_id(array $data)
+{
+    $candidateId = (int) ($data['candidate'] ?? 0);
+    if ($candidateId <= 0) {
+        return 0;
+    }
+
+    $indices = recruitment_interview_schedule_round_indices($data);
+    if (count($indices) !== 1) {
+        return 0;
+    }
+
+    $idx = $indices[0];
+    $roundNum = (int) ($data['round'][$idx] ?? ($idx + 1));
+
+    $CI = &get_instance();
+    $CI->db->where('candidate', $candidateId);
+    $CI->db->where('round', $roundNum);
+    $row = $CI->db->get(db_prefix() . 'rec_interview')->row();
+
+    return $row ? (int) $row->id : 0;
+}
+
 function recruitment_interview_schedule_round_indices($data)
 {
     if (empty($data['interview_day']) || !is_array($data['interview_day'])) {

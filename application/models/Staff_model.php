@@ -2265,6 +2265,19 @@ class Staff_model extends App_Model
             $overrides[(int) $row['year'] . '-' . (int) $row['month']] = (float) $row['earned_days'];
         }
 
+        $lapse_table = $this->ensure_earned_leave_lapse_table();
+        $lapse_rows = $this->db->select('month, year, lapse_days')
+            ->from($lapse_table)
+            ->where('staff_id', $staffid)
+            ->where('year >=', $cursor_y)
+            ->where('year <=', $year)
+            ->get()
+            ->result_array();
+        $lapses = [];
+        foreach ($lapse_rows as $row) {
+            $lapses[(int) $row['year'] . '-' . (int) $row['month']] = (float) $row['lapse_days'];
+        }
+
         $y = $cursor_y;
         $m = $cursor_m;
         while ($y < $year || ($y === $year && $m < $month)) {
@@ -2284,7 +2297,11 @@ class Staff_model extends App_Model
                 );
             }
             $taken = $taken_by_ym[$ym] ?? 0.0;
-            $carry = round($carry + $earned - $taken, 2);
+            $lapse = $lapses[$ym] ?? 0.0;
+            $carry = round($carry + $earned - $taken - $lapse, 2);
+            if ($carry < 0) {
+                $carry = 0.0;
+            }
 
             $m++;
             if ($m > 12) {
@@ -2559,6 +2576,7 @@ class Staff_model extends App_Model
         }
 
         $earned_overrides = $this->get_earned_leave_overrides_batch(array_values($staff_ids), $month, $year);
+        $leave_lapses = $this->get_earned_leave_lapses_batch(array_values($staff_ids), $month, $year);
 
         // Reuse resignation + category maps across months in the same request (All Months).
         static $staff_ctx_cache = [];
@@ -2603,11 +2621,13 @@ class Staff_model extends App_Model
                 ]);
             }
 
+            $lapse_days = (float) ($leave_lapses[$sid] ?? 0);
+
             if ($seeded !== null) {
                 $leaveData['carry_forward'] = $seeded['carry_forward'];
                 $leaveData['earned_leave'] = $seeded['monthly_earn'];
                 $leaveData['leave_taken'] = $seeded['consumed'];
-                $leaveData['leave_balance'] = $seeded['balance'];
+                $leaveData['leave_balance'] = $this->apply_leave_lapse_to_balance($seeded['balance'], $lapse_days);
             } else {
                 // True opening = prev closing (earned − EL taken), not stale application column.
                 $leaveData['carry_forward'] = $this->carryForward($sid, $leaveData['doj'] ?? null, $month, $year);
@@ -2615,13 +2635,17 @@ class Staff_model extends App_Model
                     ? (float) $earned_overrides[$sid]
                     : $default_earned;
                 $leaveData['leave_taken'] = $leave_taken[$sid] ?? 0;
-                $leaveData['leave_balance'] = $this->compute_monthly_leave_balance(
-                    $leaveData['carry_forward'],
-                    $leaveData['earned_leave'],
-                    $leaveData['leave_taken']
+                $leaveData['leave_balance'] = $this->apply_leave_lapse_to_balance(
+                    $this->compute_monthly_leave_balance(
+                        $leaveData['carry_forward'],
+                        $leaveData['earned_leave'],
+                        $leaveData['leave_taken']
+                    ),
+                    $lapse_days
                 );
             }
 
+            $leaveData['leave_lapse'] = $lapse_days;
             $leaveData['earned_leave_is_override'] = isset($earned_overrides[$sid]);
             $leaveData['earned_leave_default'] = $default_earned;
             $leaveData['monthly_leaves'] = $leave_balance[$sid] ?? 0;
@@ -2722,6 +2746,8 @@ class Staff_model extends App_Model
             $overrides[(int) $row['staff_id']][(int) $row['month']] = (float) $row['earned_days'];
         }
 
+        $lapses_by_staff_month = $this->get_earned_leave_lapses_year_batch(array_values($staff_ids), $year);
+
         $resigned = $this->get_resigned_staff_map(array_values($staff_ids));
         $categories = $this->get_employment_categories_batch(array_values($staff_ids));
 
@@ -2810,12 +2836,16 @@ class Staff_model extends App_Model
                     $balance = $this->compute_monthly_leave_balance($cf, $earned, $taken);
                 }
 
+                $lapse_days = (float) ($lapses_by_staff_month[$sid][$month] ?? 0);
+                $balance = $this->apply_leave_lapse_to_balance($balance, $lapse_days);
+
                 $leaveData['carry_forward'] = $cf;
                 $leaveData['earned_leave'] = $earned;
                 $leaveData['earned_leave_is_override'] = isset($overrides[$sid][$month]);
                 $leaveData['earned_leave_default'] = $default_earned;
                 $leaveData['monthly_leaves'] = $balance;
                 $leaveData['leave_taken'] = $taken;
+                $leaveData['leave_lapse'] = $lapse_days;
                 $leaveData['status'] = $absent_by_staff_month[$sid][$month] ?? 0;
                 $leaveData['status_approve'] = $pending_by_staff_month[$sid][$month] ?? 0;
                 $leaveData['leave_balance'] = $balance;
@@ -3986,5 +4016,217 @@ class Staff_model extends App_Model
         }
 
         return $saved;
+    }
+
+    /**
+     * Ensure leave lapse table (HR deducts balance for a month).
+     */
+    public function ensure_earned_leave_lapse_table()
+    {
+        $table = db_prefix() . 'staff_earned_leave_lapse';
+        if ($this->db->table_exists($table)) {
+            return $table;
+        }
+
+        $this->db->query('CREATE TABLE `' . $table . '` (
+            `id` INT(11) NOT NULL AUTO_INCREMENT,
+            `staff_id` INT(11) NOT NULL,
+            `month` TINYINT(2) NOT NULL,
+            `year` SMALLINT(4) NOT NULL,
+            `lapse_days` DECIMAL(8,2) NOT NULL DEFAULT 0,
+            `updated_by` INT(11) NOT NULL DEFAULT 0,
+            `date_updated` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `staff_month_year` (`staff_id`, `month`, `year`),
+            KEY `idx_year_month` (`year`, `month`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;');
+
+        return $table;
+    }
+
+    /**
+     * @return array<int,float> staff_id => cumulative lapse days for month
+     */
+    public function get_earned_leave_lapses_batch(array $staff_ids, $month, $year)
+    {
+        $staff_ids = array_values(array_filter(array_map('intval', $staff_ids)));
+        $month = (int) $month;
+        $year = (int) $year;
+        if (empty($staff_ids) || $month < 1 || $month > 12 || $year < 2000) {
+            return [];
+        }
+
+        $table = $this->ensure_earned_leave_lapse_table();
+        $rows = $this->db->select('staff_id, lapse_days')
+            ->from($table)
+            ->where_in('staff_id', $staff_ids)
+            ->where('month', $month)
+            ->where('year', $year)
+            ->get()
+            ->result_array();
+
+        $map = [];
+        foreach ($rows as $row) {
+            $map[(int) $row['staff_id']] = (float) $row['lapse_days'];
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return array<int,array<int,float>> staff_id => [month => lapse_days]
+     */
+    public function get_earned_leave_lapses_year_batch(array $staff_ids, $year)
+    {
+        $staff_ids = array_values(array_filter(array_map('intval', $staff_ids)));
+        $year = (int) $year;
+        if (empty($staff_ids) || $year < 2000) {
+            return [];
+        }
+
+        $table = $this->ensure_earned_leave_lapse_table();
+        $rows = $this->db->select('staff_id, month, lapse_days')
+            ->from($table)
+            ->where_in('staff_id', $staff_ids)
+            ->where('year', $year)
+            ->get()
+            ->result_array();
+
+        $map = [];
+        foreach ($rows as $row) {
+            $sid = (int) $row['staff_id'];
+            $m = (int) $row['month'];
+            if (!isset($map[$sid])) {
+                $map[$sid] = [];
+            }
+            $map[$sid][$m] = (float) $row['lapse_days'];
+        }
+
+        return $map;
+    }
+
+    /**
+     * Add lapse days for one staff/month (accumulative).
+     */
+    public function apply_leave_lapse($staff_id, $month, $year, $lapse_days, $updated_by = 0)
+    {
+        $staff_id = (int) $staff_id;
+        $month = (int) $month;
+        $year = (int) $year;
+        $lapse_days = round((float) $lapse_days, 2);
+        $updated_by = (int) ($updated_by ?: get_staff_user_id());
+
+        if ($staff_id <= 0 || $month < 1 || $month > 12 || $year < 2000 || $lapse_days <= 0) {
+            return false;
+        }
+
+        $table = $this->ensure_earned_leave_lapse_table();
+        $existing = $this->db->where('staff_id', $staff_id)
+            ->where('month', $month)
+            ->where('year', $year)
+            ->get($table)
+            ->row();
+
+        $total = $lapse_days + ($existing ? (float) $existing->lapse_days : 0.0);
+        $payload = [
+            'lapse_days' => round($total, 2),
+            'updated_by' => $updated_by,
+            'date_updated' => date('Y-m-d H:i:s'),
+        ];
+
+        if ($existing) {
+            $this->db->where('id', (int) $existing->id)->update($table, $payload);
+            return true;
+        }
+
+        $payload['staff_id'] = $staff_id;
+        $payload['month'] = $month;
+        $payload['year'] = $year;
+        $this->db->insert($table, $payload);
+
+        return $this->db->affected_rows() > 0;
+    }
+
+    /**
+     * @return int number of staff updated
+     */
+    public function bulk_apply_leave_lapse(array $staff_ids, $month, $year, $lapse_days, $updated_by = 0)
+    {
+        $saved = 0;
+        foreach (array_unique(array_map('intval', $staff_ids)) as $staff_id) {
+            if ($staff_id > 0 && $this->apply_leave_lapse($staff_id, $month, $year, $lapse_days, $updated_by)) {
+                $saved++;
+                log_activity('Leave lapse: staff #' . $staff_id . ' −' . round((float) $lapse_days, 2) . ' day(s) for ' . $month . '/' . $year);
+            }
+        }
+
+        return $saved;
+    }
+
+    /**
+     * Subtract HR lapse from computed monthly balance (never below 0).
+     */
+    public function apply_leave_lapse_to_balance($balance, $lapse_days)
+    {
+        $balance = round((float) $balance - (float) $lapse_days, 2);
+
+        return $balance < 0 ? 0.0 : $balance;
+    }
+
+    /**
+     * Earned leave summary for staff profile (current month).
+     *
+     * @param int $staff_id
+     * @return array{show_new_joinee_message:bool,balance:?float,available:?float,pending:float,month_label:string}
+     */
+    public function get_staff_profile_leave_balance_summary($staff_id)
+    {
+        $staff_id = (int) $staff_id;
+        $month = (int) date('n');
+        $year = (int) date('Y');
+
+        $doj = null;
+        $info = $this->db->select('doj')->where('staffid', $staff_id)->get(db_prefix() . 'staff_info')->row();
+        if ($info && !empty($info->doj) && $info->doj !== '0000-00-00') {
+            $doj = $info->doj;
+        }
+
+        $emp_month = $this->employment_month_number($doj, $month, $year);
+        $summary = [
+            'show_new_joinee_message' => ($emp_month === 1),
+            'balance' => null,
+            'available' => null,
+            'pending' => 0.0,
+            'month_label' => date('F Y'),
+        ];
+
+        if ($summary['show_new_joinee_message']) {
+            return $summary;
+        }
+
+        if (is_dir(module_dir_path('timesheets'))) {
+            $CI = &get_instance();
+            $CI->load->model('timesheets/timesheets_model');
+            $cards = $CI->timesheets_model->get_staff_leave_balance_cards($staff_id, $year, $month);
+            foreach ($cards as $card) {
+                if (($card['slug'] ?? '') === 'earned-leave') {
+                    $summary['balance'] = (float) ($card['balance'] ?? 0);
+                    $summary['available'] = (float) ($card['available'] ?? $summary['balance']);
+                    $summary['pending'] = (float) ($card['pending'] ?? 0);
+                    return $summary;
+                }
+            }
+        }
+
+        $rows = $this->enrich_leave_balance_month(
+            [['staffid' => $staff_id, 'doj' => $doj]],
+            $month,
+            $year
+        );
+        $row = $rows[0] ?? [];
+        $summary['balance'] = (float) ($row['leave_balance'] ?? 0);
+        $summary['available'] = $summary['balance'];
+
+        return $summary;
     }
 }

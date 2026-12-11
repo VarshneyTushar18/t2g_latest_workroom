@@ -31,8 +31,8 @@
 </style>
 
 <p class="t2g-reg-hint">
-  Employees submit corrections from <strong>HRMS → My Attendance</strong>. Managers and HR review here — approve or reject pending requests.
-  <strong>Bulk approve:</strong> set <em>Filter by status → Pending</em>, tick rows (or the header box), then <em>Approve selected</em>. Approved/Rejected rows cannot be selected.
+  Employees submit corrections from <strong>HRMS → My Attendance</strong>. <strong>Reporting managers approve first</strong>; then HR sees <em>Waiting approval from HR</em> and can approve or reject.
+  <strong>Bulk approve (HR):</strong> filter rows in <em>Waiting approval from HR</em>, tick them, then <em>Approve selected</em>.
 </p>
 
 <?php

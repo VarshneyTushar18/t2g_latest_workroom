@@ -173,6 +173,14 @@ function timesheets_module_init_menu_items() {
 			'position' => 0,
 		]);
 
+		$CI->app_menu->add_sidebar_children_item('timesheets', [
+			'slug' => 'timesheets_resignation',
+			'name' => 'Resignation',
+			'href' => admin_url('hr_profile/employee_resignation'),
+			'icon' => 'fa fa-sign-out',
+			'position' => 1,
+		]);
+
 		// ── Group: Attendance ──────────────────────────────────────────
 		$CI->app_menu->add_sidebar_children_item('timesheets', [
 			'slug' => 'timesheets_attendance',

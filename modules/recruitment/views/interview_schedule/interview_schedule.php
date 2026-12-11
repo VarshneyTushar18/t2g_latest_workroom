@@ -67,7 +67,8 @@
                 'Scheduled By',
               ),
               'table_interview',
-              ['interview_sm' => 'interview_sm']
+              ['interview_sm' => 'interview_sm'],
+              ['data-default-order' => htmlspecialchars(json_encode([[0, 'desc']]), ENT_QUOTES, 'UTF-8')]
             ); ?>
           </div>
         </div>
@@ -81,7 +82,7 @@
 </div>
 <div class="modal fade" id="interview_schedules_modal" tabindex="-1" role="dialog">
   <div class="modal-dialog">
-    <?php echo form_open_multipart(admin_url('recruitment/interview_schedules'), array('id' => 'interview_schedule-form')); ?>
+    <?php echo form_open_multipart(admin_url('recruitment/interview_schedules'), array('id' => 'interview_schedule-form', 'class' => 'disable-on-submit')); ?>
     <div class="modal-content width-135">
       <div class="modal-header">
         <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span
@@ -258,8 +259,7 @@
         <div class="modal-footer">
           <input type="hidden" name="edit" value="">
           <input type="hidden" id="id" name="id" value="">
-          <button type="
-          " class="btn btn-default" data-dismiss="modal"><?php echo _l('close'); ?></button>
+          <button type="button" class="btn btn-default" data-dismiss="modal"><?php echo _l('close'); ?></button>
           <button id="sm_btn" type="submit" class="btn btn-info"><?php echo _l('submit'); ?></button>
         </div>
       </div><!-- /.modal-content -->
@@ -272,7 +272,19 @@
   <script>
 
     $(function () {
-      customFilterSearch();
+      var filterInitAttempts = 0;
+      var filterInitTimer = setInterval(function () {
+        filterInitAttempts++;
+        var $table = $('.table-table_interview');
+        if ($table.length && $.fn.DataTable.isDataTable($table)) {
+          clearInterval(filterInitTimer);
+          customFilterSearch();
+        } else if (filterInitAttempts > 80) {
+          clearInterval(filterInitTimer);
+          $table.closest('.table-loading, .dt-table-loading').removeClass('table-loading dt-table-loading');
+          $table.removeClass('dt-table-loading');
+        }
+      }, 150);
     });
 
     function hideShowFilter() {
@@ -287,7 +299,12 @@
     function customFilterSearch() {
       hideShowFilter();
 
-      var projectTable = $('#DataTables_Table_0').DataTable();
+      var $table = $('.table-table_interview');
+      if (!$table.length || !$.fn.DataTable.isDataTable($table)) {
+        return;
+      }
+
+      var projectTable = $table.DataTable();
       // Generate search inputs for each column
       var filters = []; // Store filter values
       function applyFilters() {

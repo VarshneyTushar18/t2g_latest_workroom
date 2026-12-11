@@ -846,8 +846,9 @@ class Recruitment_model extends App_Model
 		// Query for fetching filtered data
 		$this->db->select("id, candidate_code, candidate_name, last_name, job_position, status, email, phonenumber, doj,doe, tblrec_job_position.position_name as position_name,reason_to_exit");
 		$this->db->from($table);
-		$this->db->order_by('id', 'DESC');
 		$this->db->join('tblrec_job_position', 'tblrec_candidate.job_position = tblrec_job_position.position_id', 'left');
+		$this->db->order_by($table . '.date_add', 'DESC');
+		$this->db->order_by($table . '.id', 'DESC');
 
 		// Apply search filter if search term is provided
 		if (!empty($search)) {
@@ -1227,6 +1228,10 @@ class Recruitment_model extends App_Model
 			}
 		}
 
+		if ($insert_id > 0 && !empty($data['candidate'])) {
+			$this->sync_candidate_status_on_interview_scheduled((int) $data['candidate']);
+		}
+
 		return $insert_id;
 	}
 
@@ -1242,7 +1247,7 @@ class Recruitment_model extends App_Model
 		}
 
 		$processed_data = [];
-		$processed_data['campaign'] = $data['campaign'] ?? null;
+		$processed_data['campaign'] = !empty($data['campaign']) ? (int) $data['campaign'] : 0;
 		$processed_data['position'] = $data['position'] ?? null;
 		$processed_data['candidate'] = $data['candidate'] ?? null;
 
@@ -1338,6 +1343,10 @@ class Recruitment_model extends App_Model
 			}
 		}
 
+		if (!empty($data['candidate'])) {
+			$this->sync_candidate_status_on_interview_scheduled((int) $data['candidate']);
+		}
+
 		return true;
 	}
 
@@ -1374,6 +1383,21 @@ class Recruitment_model extends App_Model
 		$this->db->where('candidate', $id);
 		$this->db->delete(db_prefix() . 'cd_skill');
 
+		$this->db->where('candidate', $id);
+		$this->db->delete(db_prefix() . 'cd_work_experience');
+
+		$this->db->where('candidate', $id);
+		$this->db->delete(db_prefix() . 'cd_literacy');
+
+		$this->db->where('candidate', $id);
+		$this->db->delete(db_prefix() . 'cd_family_infor');
+
+		$this->db->where('candidate', $id);
+		$this->db->delete(db_prefix() . 'cd_care');
+
+		$this->db->where('candidate', $id);
+		$this->db->delete(db_prefix() . 'rec_cd_evaluation');
+
 		$this->db->where('id', $id);
 		$this->db->delete(db_prefix() . 'rec_candidate');
 		if ($this->db->affected_rows() > 0) {
@@ -1381,6 +1405,121 @@ class Recruitment_model extends App_Model
 		}
 
 		return false;
+	}
+
+	/**
+	 * Remove all recruitment candidates and their linked data only (never tblstaff / employees).
+	 *
+	 * @param bool $delete_interview_schedules Also clear interview schedule rows (rec_interview / cd_interview).
+	 * @return array{candidates:int,interviews:int,staff_before:int,staff_after:int}
+	 */
+	public function purge_all_recruitment_candidates($delete_interview_schedules = true)
+	{
+		$staff_table = db_prefix() . 'staff';
+		$staff_before = (int) $this->db->count_all($staff_table);
+		$candidate_count = (int) $this->db->count_all(db_prefix() . 'rec_candidate');
+
+		if ($candidate_count > 50) {
+			$summary = $this->purge_all_recruitment_candidates_bulk($delete_interview_schedules, $staff_before, $candidate_count);
+		} else {
+			$summary = $this->purge_all_recruitment_candidates_one_by_one($delete_interview_schedules, $staff_before);
+		}
+
+		$staff_after = (int) $this->db->count_all($staff_table);
+		$summary['staff_after'] = $staff_after;
+
+		log_activity(
+			'Recruitment purge all candidates: removed '
+			. (int) ($summary['candidates'] ?? 0) . ' candidate(s), '
+			. (int) ($summary['interviews'] ?? 0) . ' interview schedule(s). Staff count unchanged: '
+			. ($staff_before === $staff_after ? 'yes' : 'NO (' . $staff_before . ' -> ' . $staff_after . ')')
+		);
+
+		return $summary;
+	}
+
+	/**
+	 * @return array{candidates:int,interviews:int,staff_before:int,staff_after:int}
+	 */
+	protected function purge_all_recruitment_candidates_one_by_one($delete_interview_schedules, $staff_before)
+	{
+		$candidates_deleted = 0;
+		$candidate_rows = $this->db->select('id')->from(db_prefix() . 'rec_candidate')->get()->result_array();
+		foreach ($candidate_rows as $row) {
+			$id = (int) ($row['id'] ?? 0);
+			if ($id <= 0) {
+				continue;
+			}
+			if ($this->delete_candidate($id)) {
+				$candidates_deleted++;
+			}
+		}
+
+		$interviews_deleted = 0;
+		if ($delete_interview_schedules) {
+			$interview_rows = $this->db->select('id')->from(db_prefix() . 'rec_interview')->get()->result_array();
+			foreach ($interview_rows as $row) {
+				$iv_id = (int) ($row['id'] ?? 0);
+				if ($iv_id > 0 && $this->delete_interview_schedule($iv_id)) {
+					$interviews_deleted++;
+				}
+			}
+			$this->db->query('DELETE FROM ' . db_prefix() . 'cd_interview');
+			$this->db->query('DELETE FROM ' . db_prefix() . 'rec_interview');
+		}
+
+		return [
+			'candidates' => $candidates_deleted,
+			'interviews' => $interviews_deleted,
+			'staff_before' => $staff_before,
+			'staff_after' => $staff_before,
+		];
+	}
+
+	/**
+	 * Fast purge for large datasets — recruitment tables only (not tblstaff).
+	 *
+	 * @return array{candidates:int,interviews:int,staff_before:int,staff_after:int}
+	 */
+	protected function purge_all_recruitment_candidates_bulk($delete_interview_schedules, $staff_before, $candidate_count)
+	{
+		$prefix = db_prefix();
+		$interviews_before = (int) $this->db->count_all($prefix . 'rec_interview');
+
+		$this->db->where_in('rel_type', ['rec_cadidate_file', 'rec_cadidate_avar']);
+		$this->db->delete(db_prefix() . 'files');
+
+		$child_tables = [
+			'cd_interview',
+			'rec_interview_feedback',
+			'cd_skill',
+			'cd_work_experience',
+			'cd_literacy',
+			'cd_family_infor',
+			'cd_care',
+			'rec_cd_evaluation',
+		];
+		foreach ($child_tables as $table) {
+			$full = $prefix . $table;
+			if ($this->db->table_exists($full)) {
+				$this->db->query('DELETE FROM `' . $full . '`');
+			}
+		}
+
+		if ($delete_interview_schedules && $this->db->table_exists($prefix . 'rec_interview')) {
+			$this->db->query('DELETE FROM `' . $prefix . 'rec_interview`');
+		}
+
+		$this->db->query('DELETE FROM `' . $prefix . 'rec_candidate`');
+
+		$interviews_deleted = $delete_interview_schedules ? $interviews_before : 0;
+
+		return [
+			'candidates' => $candidate_count,
+			'interviews' => $interviews_deleted,
+			'staff_before' => $staff_before,
+			'staff_after' => $staff_before,
+		];
 	}
 
 	/**
@@ -1701,6 +1840,27 @@ class Recruitment_model extends App_Model
 		}
 
 		return false;
+	}
+
+	/**
+	 * Remove pending schedule row once interview feedback is submitted for that round.
+	 */
+	public function remove_interview_schedule_by_candidate_round($candidate_id, $round)
+	{
+		$candidate_id = (int) $candidate_id;
+		$round = (int) $round;
+		if ($candidate_id <= 0 || $round <= 0) {
+			return false;
+		}
+
+		$this->db->where('candidate', $candidate_id);
+		$this->db->where('round', $round);
+		$row = $this->db->get(db_prefix() . 'rec_interview')->row();
+		if (!$row) {
+			return false;
+		}
+
+		return $this->delete_interview_schedule((int) $row->id);
 	}
 
 	/**
@@ -4172,19 +4332,140 @@ class Recruitment_model extends App_Model
 		return $row ? $row->position : null;
 	}
 
+	/**
+	 * Email onboarding link to the candidate's registered email (status must be Selected).
+	 *
+	 * @return array{success: bool, message: string, token?: string}
+	 */
+	public function send_onboarding_link_for_candidate($candidate_id)
+	{
+		$candidate_id = (int) $candidate_id;
+		if ($candidate_id <= 0) {
+			return ['success' => false, 'message' => 'Invalid candidate.'];
+		}
+
+		$candidate = $this->get_candidates($candidate_id);
+		if (!$candidate) {
+			return ['success' => false, 'message' => 'Candidate not found.'];
+		}
+
+		if ((int) $candidate->status !== 6) {
+			return ['success' => false, 'message' => 'Send Link is available only when the candidate status is Selected.'];
+		}
+
+		$email = trim((string) $candidate->email);
+		if ($email === '') {
+			return ['success' => false, 'message' => 'Candidate has no registered email address.'];
+		}
+
+		$this->load->model('onboarding_model');
+		$staff = $this->db->get_where('tblstaff', ['personal_email' => $email])->row_array();
+
+		if (!$staff) {
+			$staffData = [
+				'firstname' => (string) $candidate->candidate_name,
+				'lastname' => (string) $candidate->last_name,
+				'birthday' => !empty($candidate->birthday) ? $candidate->birthday : null,
+				'doj' => !empty($candidate->doj) ? $candidate->doj : null,
+				'phonenumber' => (string) ($candidate->phonenumber ?? ''),
+				'contact_2' => (string) ($candidate->mobile_no_2 ?? ''),
+				'current_address' => (string) ($candidate->address ?? ''),
+				'city' => (string) ($candidate->city ?? ''),
+				'sex' => (string) ($candidate->gender ?? ''),
+				'marital_status' => (string) ($candidate->marital_status ?? ''),
+				'pin_code' => (string) ($candidate->pin ?? ''),
+				'active' => 0,
+				'datecreated' => date('Y-m-d H:i:s'),
+				'personal_email' => $email,
+			];
+
+			$this->db->insert('tblstaff', $staffData);
+			$staffid = (int) $this->db->insert_id();
+			if ($staffid <= 0) {
+				return ['success' => false, 'message' => 'Could not create onboarding profile for the candidate.'];
+			}
+
+			$this->onboarding_model->insert_into_tblshift($staffid);
+			$this->onboarding_model->add_shift_mon_to_sat($staffid);
+			$this->onboarding_model->generate_token_and_insert($staffid);
+			$this->onboarding_model->add_onboarding_data_into_tblinfo($staffData, $staffid);
+			$staff = $this->db->get_where('tblstaff', ['staffid' => $staffid])->row_array();
+		} else {
+			$staffid = (int) $staff['staffid'];
+			$tokenRow = $this->db->get_where('tblonboard_tokens', ['staffid' => $staffid])->row_array();
+			if (!$tokenRow) {
+				$this->onboarding_model->generate_token_and_insert($staffid);
+			}
+		}
+
+		$emailPayload = [
+			'firstname' => $staff['firstname'] ?? $candidate->candidate_name,
+			'lastname' => $staff['lastname'] ?? $candidate->last_name,
+			'personal_email' => $email,
+		];
+
+		$tokenRow = $this->db->get_where(db_prefix() . 'onboard_tokens', ['staffid' => $staffid])->row();
+		if (!$tokenRow || empty($tokenRow->token)) {
+			return ['success' => false, 'message' => 'Onboarding link could not be generated. Please contact support.'];
+		}
+
+		$sent = $this->onboarding_model->send_onboarding_email($emailPayload, $staffid);
+		if (!$sent) {
+			if (defined('APP_DISABLE_EMAIL') && APP_DISABLE_EMAIL) {
+				return [
+					'success' => false,
+					'message' => 'Outbound email is turned off on this environment (127.0.0.1 / local dev). To send for real: in application/config/app-config.php add define(\'APP_FORCE_ENABLE_EMAIL\', true); then configure Setup → Settings → Email (SMTP). Until then, use Copy Link for the onboarding URL.',
+				];
+			}
+
+			return ['success' => false, 'message' => 'Failed to send email. Check Setup → Settings → Email (SMTP host, user, password).'];
+		}
+
+		return [
+			'success' => true,
+			'message' => 'Onboarding link sent to ' . $email . '.',
+			'token' => $tokenRow ? $tokenRow->token : null,
+		];
+	}
+
 	public function insert_update_feedback($data)
 	{
 		$check_query = "SELECT * FROM tblrec_interview_feedback WHERE candidate = ? AND round = ? AND added_from = ?";
 		$update_array = array('candidate' => $data['candidate'], 'round' => $data['round'], 'added_from' => $data['added_from']);
 		$is_data_present = $this->db->query($check_query, $update_array)->result_array();
 
+		$saved = false;
 		if ($is_data_present) {
 			$this->db->update('tblrec_interview_feedback', $data, $update_array);
-			return true;
+			$saved = true;
 		} else {
-			$insert_id = $this->db->insert("tblrec_interview_feedback", $data);
-			return $insert_id;
+			$saved = (bool) $this->db->insert('tblrec_interview_feedback', $data);
 		}
+
+		if ($saved && isset($data['candidate'], $data['round'])) {
+			$this->remove_interview_schedule_by_candidate_round($data['candidate'], $data['round']);
+			if (!empty($data['recommendation'])) {
+				$status = recruitment_candidate_status_from_feedback($data['recommendation']);
+				if ($status !== null) {
+					$this->change_status_candidate($status, (int) $data['candidate']);
+				}
+			}
+		}
+
+		return $saved;
+	}
+
+	/**
+	 * Move candidate to Interview when a round is scheduled.
+	 */
+	public function sync_candidate_status_on_interview_scheduled($candidate_id)
+	{
+		$candidate_id = (int) $candidate_id;
+		if ($candidate_id <= 0) {
+			return false;
+		}
+
+		return $this->change_status_candidate(3, $candidate_id);
 	}
 
 	public function get_all_interview_data($candidate_id)
@@ -4478,7 +4759,7 @@ class Recruitment_model extends App_Model
 						<tr>
 							<td>' . htmlspecialchars($feedback['round']) . '</td>
 							<td>' . htmlspecialchars(get_staff_full_name($feedback['added_from'])) . '</td>
-							<td>' . htmlspecialchars($feedback['recommendation']) . '</td>
+							<td>' . htmlspecialchars(recruitment_feedback_recommendation_label($feedback['recommendation'])) . '</td>
 							<td>' . $feedback['remarks'] . '</td>
 						</tr>';
 		}

@@ -3430,15 +3430,15 @@ class timesheets_model extends app_model
 		]);
 		pusher_trigger_notification([$manager_id]);
 
-		$mail_subject = 'Leave application by ' . $employee_name . ' — please Forward or Reject';
+		$mail_subject = 'Leave application by ' . $employee_name . ' — manager approval required';
 		$message = '<p>Dear ' . html_escape($manager_name) . ',</p>';
-		$message .= '<p><b>' . html_escape($employee_name) . '</b> has applied for leave. Please review and Forward to Super HR, or Reject.</p>';
+		$message .= '<p><b>' . html_escape($employee_name) . '</b> has applied for leave. Please <b>Approve</b> (sends to HR) or <b>Reject</b>.</p>';
 		$message .= '<p><b>Subject:</b> ' . html_escape($subject_leave) . '</p>';
 		$message .= '<p><b>From:</b> ' . html_escape($from) . '<br><b>To:</b> ' . html_escape($to) . '</p>';
 		if ($days !== '') {
 			$message .= '<p><b>Days:</b> ' . html_escape($days) . '</p>';
 		}
-		$message .= '<p><b>Note:</b> Please <b>Forward</b> this leave to Super HR (or Reject). Final approval is done by Super HR / HR / Sarabjeet Singh (or Super Admin Harpreet for HR &amp; Accounts).</p>';
+		$message .= '<p><b>Note:</b> Your approval sends the request to Super HR. Final approval is done by Super HR / HR / Sarabjeet Singh (or Super Admin Harpreet for HR &amp; Accounts).</p>';
 		$message .= '<p><a href="' . html_escape($link) . '">View leave application</a></p>';
 		$message .= '<p><em>Kind Regards,<br>Tech2globe Workroom</em></p>';
 
@@ -3465,6 +3465,85 @@ class timesheets_model extends app_model
 			return $ok;
 		} catch (Exception $e) {
 			log_activity('Leave manager notify exception: #' . $rel_id . ' | ' . $e->getMessage());
+			return false;
+		}
+	}
+
+	/**
+	 * Notify reporting manager when a team member submits attendance regularization (tier 1).
+	 */
+	public function notify_manager_regularisation_application($request_id, $applicant_staff_id)
+	{
+		$request_id = (int) $request_id;
+		$applicant_staff_id = (int) $applicant_staff_id;
+		if ($request_id <= 0 || $applicant_staff_id <= 0) {
+			return false;
+		}
+
+		$staff = $this->db->select('team_manage, firstname, lastname, email')
+			->where('staffid', $applicant_staff_id)
+			->get(db_prefix() . 'staff')
+			->row();
+		if (!$staff || (int) $staff->team_manage <= 0) {
+			return false;
+		}
+
+		$manager_id = (int) $staff->team_manage;
+		$manager = $this->db->select('staffid, email, firstname, lastname')
+			->where('staffid', $manager_id)
+			->where('active', 1)
+			->get(db_prefix() . 'staff')
+			->row();
+		if (!$manager || empty($manager->email)) {
+			return false;
+		}
+
+		$row = $this->db->where('id', $request_id)->get(db_prefix() . 'timesheets_additional_timesheet')->row();
+		if (!$row) {
+			return false;
+		}
+
+		$employee_name = trim($staff->firstname . ' ' . $staff->lastname);
+		$manager_name = trim($manager->firstname . ' ' . $manager->lastname);
+		$day = !empty($row->additional_day) ? _d($row->additional_day) : (string) $row->additional_day;
+		$link = admin_url('timesheets/requisition_manage?tab=additional_timesheets&additional_timesheets_id=' . $request_id);
+
+		add_notification([
+			'description' => 'Attendance regularization requires your approval',
+			'touserid' => $manager_id,
+			'fromuserid' => $applicant_staff_id,
+			'link' => 'timesheets/requisition_manage?tab=additional_timesheets&additional_timesheets_id=' . $request_id,
+			'additional_data' => serialize([$employee_name, $day]),
+		]);
+		pusher_trigger_notification([$manager_id]);
+
+		$mail_subject = 'Regularization by ' . $employee_name . ' — manager approval required';
+		$message = '<p>Dear ' . html_escape($manager_name) . ',</p>';
+		$message .= '<p><b>' . html_escape($employee_name) . '</b> submitted attendance regularization for <b>' . html_escape($day) . '</b>. Please <b>Approve</b> (sends to HR) or <b>Reject</b>.</p>';
+		$message .= '<p><b>Time in:</b> ' . html_escape((string) ($row->time_in ?? '')) . '<br><b>Time out:</b> ' . html_escape((string) ($row->time_out ?? '')) . '</p>';
+		if (!empty($row->reason)) {
+			$message .= '<p><b>Reason:</b> ' . nl2br(html_escape((string) $row->reason)) . '</p>';
+		}
+		$message .= '<p><a href="' . html_escape($link) . '">Review regularization</a></p>';
+		$message .= '<p><em>Kind Regards,<br>Tech2globe Workroom</em></p>';
+
+		$from_email = get_option('smtp_email');
+		if (empty($from_email) || !filter_var($from_email, FILTER_VALIDATE_EMAIL)) {
+			$from_email = 'noreply@t2gworkroom.com';
+		}
+
+		try {
+			$this->load->library('email');
+			$this->email->clear(true);
+			$this->email->initialize();
+			$this->email->set_mailtype('html');
+			$this->email->from($from_email, get_option('companyname') ?: 'Tech2globe Workroom');
+			$this->email->to($manager->email);
+			$this->email->subject($mail_subject);
+			$this->email->message($message);
+			return (bool) $this->email->send(false);
+		} catch (Exception $e) {
+			log_activity('Regularization manager notify exception: #' . $request_id . ' | ' . $e->getMessage());
 			return false;
 		}
 	}
@@ -8385,8 +8464,12 @@ public function add_requisition_ajax($data)
 
 
 		if (!is_admin() && !has_permission('additional_timesheets_management', '', 'view')) {
-
-			$this->db->where(' ' . get_staff_user_id() . ' in (select staffid from ' . db_prefix() . 'timesheets_approval_details where rel_type = "additional_timesheets" and rel_id = ' . db_prefix() . 'timesheets_additional_timesheet.id)');
+			$this->load->helper('timesheets/timesheets');
+			$scope = timesheets_regularisation_datatable_scope_where(db_prefix() . 'timesheets_additional_timesheet.creator');
+			if ($scope !== '') {
+				$raw = preg_replace('/^\s*AND\s+/i', '', $scope);
+				$this->db->where($raw, null, false);
+			}
 		}
 
 		$this->db->order_by('id', 'desc');
@@ -8446,6 +8529,7 @@ public function add_requisition_ajax($data)
 
 		if ($ok) {
 			$this->send_regularisation_forwarded_to_hr_email($id);
+			$this->notify_create_new_leave($id, 'additional_timesheets');
 		}
 
 		return (bool) $ok;
@@ -9239,6 +9323,10 @@ public function add_requisition_ajax($data)
 
 		if ($ok) {
 			$this->send_leave_forwarded_to_super_hr_email($leave_id);
+			$this->load->helper('timesheets/timesheets');
+			$rel_type = timesheets_requisition_leave_rel_type($row->type_of_leave ?? 0, $row->type_of_leave_text ?? '');
+			$this->send_leave_application_approver_emails($leave_id, $rel_type, (int) ($row->staff_id ?? 0));
+			$this->notify_create_new_leave($leave_id, $rel_type);
 		}
 
 		return (bool) $ok;
@@ -9531,6 +9619,9 @@ public function add_requisition_ajax($data)
 		if ((int) $row->status !== 0) {
 			return ['success' => false, 'message' => 'Not pending.'];
 		}
+		if ((int) ($row->hod_forwarded ?? 0) !== 1) {
+			return ['success' => false, 'message' => 'Waiting for reporting manager approval.'];
+		}
 
 		$this->update_approve_request($request_id, 'additional_timesheets', 1);
 		$this->edit_timesheets($row);
@@ -9564,6 +9655,9 @@ public function add_requisition_ajax($data)
 		}
 		if ((int) $req->status !== 0) {
 			return ['success' => false, 'message' => 'Not pending.'];
+		}
+		if ((int) ($req->hod_forwarded ?? 0) !== 1) {
+			return ['success' => false, 'message' => 'Waiting for reporting manager approval.'];
 		}
 
 		$applicant_id = (int) ($req->staff_id ?? 0);
@@ -11272,12 +11366,10 @@ public function add_requisition_ajax($data)
 					'addedfrom' => $staff_id,
 				];
 
-				$success = $this->send_request_approve($data_new, $staff_id);
-
-				if ($success === true) {
-					$this->send_mail($data_new);
-				}
+				$this->send_request_approve($data_new, $staff_id);
 			}
+
+			$this->notify_manager_regularisation_application($insert_id, (int) $staff_id);
 
 			return $insert_id;
 		}
@@ -17235,19 +17327,27 @@ public function add_requisition_ajax($data)
 					'category'         => $category,
 					'taken_this_month' => $month_el_consumed,
 				]);
+				$lapse_map = $this->staff_model->get_earned_leave_lapses_batch([$staff_id], $month, $year);
+				$lapse_days = (float) ($lapse_map[$staff_id] ?? 0);
+
 				if ($seeded !== null) {
 					$monthly_earn = round((float) $seeded['monthly_earn'], 2);
 					$consumed = round((float) $seeded['consumed'], 2);
 					$earned_carry = round((float) $seeded['carry_forward'], 2);
 					$granted = $earned_carry;
-					$balance = $this->floor_leave_balance_for_display($seeded['balance']);
+					$balance = $this->floor_leave_balance_for_display(
+						$this->staff_model->apply_leave_lapse_to_balance($seeded['balance'], $lapse_days)
+					);
 				} else {
 					// Had (carry + this month earn) − taken = remain. Next month = remain + that month's earn.
 				$monthly_earn = round((float) $earned_rate, 2);
 				$consumed = $month_el_consumed;
 				$granted = round((float) $earned_carry + $monthly_earn, 2); // "had" this month
 					$balance = $this->floor_leave_balance_for_display(
-						$this->staff_model->compute_monthly_leave_balance($earned_carry, $earned_rate, $month_el_consumed)
+						$this->staff_model->apply_leave_lapse_to_balance(
+							$this->staff_model->compute_monthly_leave_balance($earned_carry, $earned_rate, $month_el_consumed),
+							$lapse_days
+						)
 					);
 				}
 			} elseif ($day_off && $day_off->total !== null && $day_off->total !== '') {

@@ -104,7 +104,9 @@ foreach ($rResult as $aRow) {
 
 	$leave_applicant_id = (int) ($aRow['leave_staff_id'] ?? $aRow[db_prefix() . 'timesheets_requisition_leave.staff_id'] ?? 0);
 	$rel_type = timesheets_requisition_leave_rel_type($aRow['type_of_leave'] ?? 0, $aRow['type_of_leave_text'] ?? '');
-	$can_bulk_approve = (int) $aRow['status'] === 0 && timesheets_can_final_approve_leave($user_id, $leave_applicant_id);
+	$can_bulk_approve = (int) $aRow['status'] === 0
+		&& !empty($aRow['hod_forwarded'])
+		&& timesheets_can_final_approve_leave($user_id, $leave_applicant_id);
 	if ($can_bulk_approve) {
 		$cb_id = 'leave_approve_' . $leave_id;
 		$row[] = '<div class="checkbox"><input type="checkbox" id="' . $cb_id . '" class="leave-approve-check" value="' . $leave_id . '" data-rel-type="' . html_escape($rel_type) . '"><label for="' . $cb_id . '"></label></div>';
@@ -184,7 +186,7 @@ $row[] = '<p>' . $aRow['type_of_leave_text'] . '</p>';
 
 	if ($aRow['status'] == 0) {
 		if (!empty($aRow['hod_forwarded'])) {
-			$row[] = '<span class="label label-info  mr-1 mb-1 mt-1">Forwarded to Super HR</span>';
+			$row[] = '<span class="label label-info  mr-1 mb-1 mt-1">Waiting approval from HR</span>';
 		} else {
 			$row[] = '<span class="label label-primary  mr-1 mb-1 mt-1">' . _l('Pending') . '</span>';
 		}
@@ -207,12 +209,12 @@ $row[] = '<p>' . $aRow['type_of_leave_text'] . '</p>';
 	$leave_applicant_id = (int) ($aRow['leave_staff_id'] ?? $aRow[db_prefix() . 'timesheets_requisition_leave.staff_id'] ?? 0);
 	$action_option = '<div class="row">';
 	if ((int) $aRow['status'] === 0) {
-		if (timesheets_can_final_approve_leave($user_id, $leave_applicant_id)) {
+		if (timesheets_can_final_approve_leave($user_id, $leave_applicant_id) && !empty($aRow['hod_forwarded'])) {
 			$action_option .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('approve') . '" onclick="approve_request(' . ($aRow[db_prefix() . 'timesheets_requisition_leave.id']) . ',\'' . $rel_type . '\');" class="btn btn-success btn-icon mright5"><i class="fa fa-check"></i></span>';
 			$action_option .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('deny') . '" onclick="deny_request(' . ($aRow[db_prefix() . 'timesheets_requisition_leave.id']) . ',\'' . $rel_type . '\');" class="btn btn-primary btn-icon mright5"><i class="fa fa-ban"></i></span>';
 		} elseif (timesheets_can_hod_forward_leave($leave_applicant_id, $user_id)) {
 			if (empty($aRow['hod_forwarded'])) {
-				$action_option .= '<span data-placement="top" data-toggle="tooltip" data-title="Forward to Super HR" onclick="forward_leave_request(' . ($aRow[db_prefix() . 'timesheets_requisition_leave.id']) . ',\'' . $rel_type . '\');" class="btn btn-info btn-icon mright5"><i class="fa fa-share"></i></span>';
+				$action_option .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('approve') . '" onclick="forward_leave_request(' . ($aRow[db_prefix() . 'timesheets_requisition_leave.id']) . ',\'' . $rel_type . '\');" class="btn btn-success btn-icon mright5"><i class="fa fa-check"></i></span>';
 			}
 			$action_option .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('deny') . '" onclick="deny_request(' . ($aRow[db_prefix() . 'timesheets_requisition_leave.id']) . ',\'' . $rel_type . '\');" class="btn btn-primary btn-icon mright5"><i class="fa fa-ban"></i></span>';
 		}

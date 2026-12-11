@@ -1,6 +1,6 @@
 <div class="row">
 
-	<!-- <?php if (($staff_p->staffid == get_staff_user_id() || is_admin()) && !$this->input->get('notifications')) { ?>
+	<?php if (($staff_p->staffid == get_staff_user_id() || is_admin()) && !$this->input->get('notifications')) { ?>
 		<div class="col-md-12">
 			<div class="panel-body no-padding-bottom">
 				<?php $this->load->view('hr_record/includes/stats'); ?>
@@ -9,10 +9,16 @@
 	<?php } ?>
 
 	<br>
-	<br> -->
+	<br>
 	<?php
 	if ($member->active == 0) { ?>
 		<div class="alert alert-danger text-center"><?php echo _l('staff_profile_inactive_account'); ?></div>
+		<?php if ((has_permission('hrm_hr_records', '', 'create') || is_admin()) && ($member->status_work ?? '') === 'inactivity') { ?>
+			<div class="text-center tw-mb-3">
+				<a href="<?php echo admin_url('hr_profile/rejoin_staff_member/' . (int) $member->staffid); ?>" class="btn btn-info"
+				   onclick="return confirm('Create a new employee record with the same details and a new employee ID?');">Rejoin employee</a>
+			</div>
+		<?php } ?>
 		<hr />
 	<?php } ?>
 	<div class="col-md-12 pl-0">
@@ -72,6 +78,15 @@
 					</div>
 					<div class="clearfix"></div>
 				</div>
+
+				<?php if (!empty($profile_leave_balance)) { ?>
+				<div class="card-header">
+					<h4 class="card-title text-center">Leave balance</h4>
+				</div>
+				<div class="card-body">
+					<?php $this->load->view('admin/staff/includes/profile_leave_balance'); ?>
+				</div>
+				<?php } ?>
 
 				<div class="card-body no-padding">
 					<ul class="list-group no-margin">

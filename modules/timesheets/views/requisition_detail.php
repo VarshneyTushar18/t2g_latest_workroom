@@ -52,13 +52,13 @@ $check = $this->input->get('check'); ?>
 
                 </a>
 			  <?php } elseif (!empty($can_hod_forward_leave) && empty($hod_forwarded)) { ?>
-			 <a href="#" onclick="forward_leave(); return false;" class="btn mright5 btn-info pull-right display-block">
+			 <a href="#" onclick="forward_leave(); return false;" class="btn mright5 btn-success pull-right display-block">
 
-                  Forward to Super HR
+                  <?php echo _l('Approve'); ?>
 
                 </a>
 			  <?php } elseif (!empty($can_hod_forward_leave) && !empty($hod_forwarded)) { ?>
-			<span class="btn mright5 btn-info pull-right display-block disabled">Forwarded to Super HR</span>
+			<span class="btn mright5 btn-info pull-right display-block disabled">Waiting approval from HR</span>
 			  <?php } ?>
 			 <?php } elseif($manager_comm_status == 1) {?>
 			<span class="btn mright5 btn-success pull-right display-block disabled">Already Approved</span>
@@ -68,7 +68,7 @@ $check = $this->input->get('check'); ?>
             </div>
 			<?php  } elseif (!empty($hod_forwarded) && (int)$manager_comm_status === 0) { ?>
               <div class="col-md-12 ">
-			<span class="btn mright5 btn-info pull-right display-block disabled">Forwarded to Super HR</span>
+			<span class="btn mright5 btn-info pull-right display-block disabled">Waiting approval from HR</span>
               </div>
 			<?php } ?>
 			</div>

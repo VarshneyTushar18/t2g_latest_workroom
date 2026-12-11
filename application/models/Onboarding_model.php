@@ -19,17 +19,30 @@ class Onboarding_model extends App_Model
             'token' => $token,
             'expiry_time' => $expiry_time
         );
-        $this->db->insert('onboard_tokens', $data);
+        $this->db->insert(db_prefix() . 'onboard_tokens', $data);
         return $token;
     }
 
     public function send_onboarding_email($data, $staffid)
     {
 
-        $token_array = $this->db->get_where('tblonboard_tokens', array('staffid' => $staffid))->row_array();
+        $token_array = $this->db->get_where(db_prefix() . 'onboard_tokens', ['staffid' => (int) $staffid])->row_array();
+        if (empty($token_array['token'])) {
+            log_message('error', 'Onboarding email aborted: no token for staffid ' . (int) $staffid);
+
+            return false;
+        }
+
+        if (defined('APP_DISABLE_EMAIL') && APP_DISABLE_EMAIL) {
+            log_message('error', 'Onboarding email blocked by APP_DISABLE_EMAIL (local/staging outbound mail policy).');
+
+            return false;
+        }
+
         $this->load->library('email');
-        $this->email->set_mailtype("html");
-        $this->email->from('noreply@tech2globe.com', 'Tech2globe');
+        $this->email->set_mailtype('html');
+        $from = get_option('smtp_email') ?: 'noreply@tech2globe.com';
+        $this->email->from($from, get_option('companyname') ?: 'Tech2globe');
         $this->email->to($data['personal_email']);
         $subject = ' Your Onboarding Process Has Begun - Complete Now!';
 
@@ -58,7 +71,8 @@ class Onboarding_model extends App_Model
         ';
         $this->email->subject($subject);
         $this->email->message($message);
-        $this->email->send();
+
+        return $this->email->send();
     }
 
     public function upload_onboarding_data($staffid, $name)

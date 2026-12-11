@@ -2,6 +2,11 @@
 
 defined('BASEPATH') or exit('No direct script access allowed');
 
+if (!function_exists('recruitment_staff_sees_all_interview_schedules')) {
+    $CI = &get_instance();
+    $CI->load->helper('recruitment/recruitment');
+}
+
 $aColumns = [
     'candidate',
     'interviewer',
@@ -17,11 +22,24 @@ $sIndexColumn = 'id';
 $sTable = db_prefix() . 'rec_interview';
 $join = [' LEFT JOIN tblrec_candidate ON tblrec_candidate.id = tblrec_interview.candidate'];
 
-if (is_admin() || in_the_department('HR')) {
-    $where = [];
+if (recruitment_staff_sees_all_interview_schedules()) {
+    $where = [' WHERE 1=1'];
 } else {
-    $where = [" WHERE FIND_IN_SET(" . get_staff_user_id() . ",interviewer) > 0"];
+    $where = [' WHERE FIND_IN_SET(' . (int) get_staff_user_id() . ',' . db_prefix() . 'rec_interview.interviewer) > 0'];
+}
 
+if (!function_exists('recruitment_interview_schedule_without_feedback_sql')) {
+    $CI = &get_instance();
+    $CI->load->helper('recruitment/recruitment');
+}
+
+$where[0] .= recruitment_interview_schedule_without_feedback_sql();
+
+$CI = &get_instance();
+if (!$CI->input->post('order')) {
+    $_POST['order'] = [
+        ['column' => 6, 'dir' => 'desc'],
+    ];
 }
 
 $result = data_tables_init($aColumns, $sIndexColumn, $sTable, $join, $where, ['to_time', 'position', 'from_hours', 'to_hours']);

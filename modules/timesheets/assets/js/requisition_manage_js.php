@@ -1527,7 +1527,7 @@
 
   function forward_leave_request(id, rel_type){
     "use strict";
-    if (!confirm('Forward this leave to Super HR for final approval?')) {
+    if (!confirm('Approve this leave and send it to HR for final approval?')) {
       return;
     }
     change_request_approval_status(id, 3, rel_type);
@@ -1535,7 +1535,7 @@
 
   function forward_regularisation_request(id){
     "use strict";
-    if (!confirm('Forward this regularization to Super HR for final approval?')) {
+    if (!confirm('Approve this regularization and send it to HR for final approval?')) {
       return;
     }
     change_request_approval_status(id, 3, 'additional_timesheets');

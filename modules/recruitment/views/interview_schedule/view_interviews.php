@@ -25,7 +25,7 @@
               _l('date_add'),
               'Recruiter Name',
               'Feedback',
-            ), 'table_interview', ['interview_sm' => 'interview_sm']); ?>
+            ), 'table_interview', ['interview_sm' => 'interview_sm'], ['data-default-order' => htmlspecialchars(json_encode([[6, 'desc']]), ENT_QUOTES, 'UTF-8')]); ?>
           </div>
         </div>
       </div>

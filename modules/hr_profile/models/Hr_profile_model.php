@@ -5651,19 +5651,16 @@ class Hr_profile_model extends App_Model
 
 
 	/**
-	 * add resignation procedure
-	 * @param [type] $data 
+	 * Build exit checklist rows for a staff member (assets + department procedures).
 	 */
-	public function add_resignation_procedure($data)
+	public function bootstrap_resignation_checklist_for_staff($staffid)
 	{
-		$data['dateoff'] = to_sql_date($data['dateoff'], true);
-		$data['staff_name'] = get_staff_full_name($data['staffid']);
-		$staffid = $data['staffid'];
+		$staffid = (int) $staffid;
+		if (!isset($this->departments_model)) {
+			$this->load->model('departments_model');
+		}
 
-		$insert_id = $this->db->insert(db_prefix() . 'hr_list_staff_quitting_work', $data);
-
-		if ($insert_id) {
-			$asset = $this->get_data_asset($staffid);
+		$asset = $this->get_data_asset($staffid);
 
 			if (count($asset) > 0) {
 				$rel_id_asset = $this->add_data_of_staff_quit_work_by_id(_l('asset'));
@@ -5727,6 +5724,24 @@ class Hr_profile_model extends App_Model
 					}
 				}
 			}
+
+		return true;
+	}
+
+	/**
+	 * add resignation procedure
+	 * @param [type] $data 
+	 */
+	public function add_resignation_procedure($data)
+	{
+		$data['dateoff'] = to_sql_date($data['dateoff'], true);
+		$data['staff_name'] = get_staff_full_name($data['staffid']);
+		$staffid = $data['staffid'];
+
+		$insert_id = $this->db->insert(db_prefix() . 'hr_list_staff_quitting_work', $data);
+
+		if ($insert_id) {
+			$this->bootstrap_resignation_checklist_for_staff($staffid);
 
 			// Leave policy: resignation clears leave balance; no further earning in notice period.
 			$CI = &get_instance();

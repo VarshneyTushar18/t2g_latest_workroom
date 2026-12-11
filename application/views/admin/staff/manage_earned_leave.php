@@ -26,6 +26,8 @@
               Default system rates by policy: Intern/WFH = 1; FTE = 1.25 (1.75 after 2 years).
               First employment month earns 0; second month credits month-1 + month-2.
               Overrides here replace the calculated amount for the selected month only.
+              <strong>Leave Lapse</strong> deducts the days entered from the employee&apos;s leave balance for the selected month
+              (and reduces carry-forward for later months).
             </p>
 
             <div class="el-manage-panel">
@@ -71,6 +73,9 @@
               </div>
               <div class="el-manage-actions">
                 <button type="button" class="btn btn-info" id="el_select_all_staff">Select all in department</button>
+                <button type="button" class="btn btn-warning" id="el_leave_lapse_btn">
+                  <i class="fa fa-minus-circle"></i> Leave Lapse
+                </button>
                 <button type="button" class="btn btn-primary" id="el_save_btn">
                   <i class="fa fa-save"></i> Save for selected
                 </button>
@@ -84,6 +89,25 @@
             </p>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="el_leave_lapse_modal" tabindex="-1" role="dialog">
+  <div class="modal-dialog" role="document">
+    <div class="modal-content">
+      <div class="modal-header">
+        <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        <h4 class="modal-title">Confirm Leave Lapse</h4>
+      </div>
+      <div class="modal-body">
+        <p id="el_lapse_confirm_text" class="mbot15"></p>
+        <p class="text-warning mbot0"><i class="fa fa-exclamation-triangle"></i> This cannot be undone from this screen. The amount is cumulative if you lapse again for the same month.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-warning" id="el_lapse_confirm_btn">Confirm deduction</button>
       </div>
     </div>
   </div>
@@ -133,6 +157,61 @@
   $('#el_select_all_staff').on('click', function() {
     var opts = $staffSelect.find('option').map(function() { return $(this).val(); }).get();
     $staffSelect.selectpicker('val', opts);
+  });
+
+  function lapsePayload() {
+    var staffIds = $staffSelect.val();
+    return {
+      staffIds: staffIds,
+      month: $('#el_month').val(),
+      year: $('#el_year').val(),
+      days: parseFloat($('#el_earned_days').val())
+    };
+  }
+
+  $('#el_leave_lapse_btn').on('click', function() {
+    var p = lapsePayload();
+    if (!p.staffIds || !p.staffIds.length) {
+      setStatus('Select at least one employee.', false);
+      return;
+    }
+    if (isNaN(p.days) || p.days <= 0) {
+      setStatus('Enter a lapse amount greater than 0 in Leaves Earned.', false);
+      return;
+    }
+    var monthName = $('#el_month option:selected').text();
+    var n = p.staffIds.length;
+    $('#el_lapse_confirm_text').html(
+      'Deduct <strong>' + p.days + '</strong> day(s) from leave balance for <strong>' + n + '</strong> employee(s) for <strong>' +
+      monthName + ' ' + p.year + '</strong>?'
+    );
+    $('#el_leave_lapse_modal').modal('show');
+  });
+
+  $('#el_lapse_confirm_btn').on('click', function() {
+    var p = lapsePayload();
+    var payload = {
+      staffids: p.staffIds,
+      month: p.month,
+      year: p.year,
+      lapse_days: p.days
+    };
+    payload[csrf.token_name] = csrf.hash;
+
+    var $btn = $('#el_lapse_confirm_btn').prop('disabled', true);
+    setStatus('Applying leave lapse...', null);
+    $.post(admin_url + 'staff/leave_lapse_bulk', payload).done(function(res) {
+      try { res = typeof res === 'string' ? JSON.parse(res) : res; } catch (e) { res = {}; }
+      $('#el_leave_lapse_modal').modal('hide');
+      setStatus(res.message || (res.success ? 'Done.' : 'Failed.'), !!res.success);
+      if (res.success) {
+        alert_float('success', res.message || 'Leave lapse applied');
+      }
+    }).fail(function() {
+      setStatus('Could not apply leave lapse.', false);
+    }).always(function() {
+      $btn.prop('disabled', false);
+    });
   });
 
   $('#el_save_btn').on('click', function() {

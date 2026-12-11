@@ -2,7 +2,14 @@ var addMoreCandidateInputKey;
 var addMoreInterviewsInputKey;
 (function ($) {
   "use strict";
-  initDataTable('.table-table_interview', admin_url + 'recruitment/interviewer_table');
+  initDataTable(
+    '.table-table_interview',
+    admin_url + 'recruitment/interviewer_table',
+    undefined,
+    undefined,
+    undefined,
+    [[6, 'desc']]
+  );
   appValidateForm($('#interview_schedule-form'), {
     rec_campaign: 'required', is_name: 'required', 'interview_day[0]': 'required', 'from_time[0]': 'required', 'to_time[0]': 'required', campaign: 'required', position: 'required', 'interviewer[0]': 'required'
   });

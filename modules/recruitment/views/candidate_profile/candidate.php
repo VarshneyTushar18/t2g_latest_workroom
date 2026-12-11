@@ -20,12 +20,12 @@
                                     "recruitment/add_update_candidate/" .
                                         $candidate->id
                                 ),
-                                ["id" => "recruitment-candidate-form", "onsubmit" => "disableButton()"]
+                                ["id" => "recruitment-candidate-form", "class" => "disable-on-submit"]
                             );
                         } else {
                             echo form_open_multipart(
                                 admin_url("recruitment/add_update_candidate"),
-                                ["id" => "recruitment-candidate-form", "onsubmit" => "disableButton()"]
+                                ["id" => "recruitment-candidate-form", "class" => "disable-on-submit"]
                             );
                         } ?>
 
@@ -1129,30 +1129,6 @@
         });
     });
 </script>
-<script>
-    function disableButton(event) {
-        // Get the form element
-        var form = document.getElementById("recruitment-candidate-form");
-
-        // Check if the form is valid
-        if (form.checkValidity()) {
-            // Disable the submit button
-            document.getElementById("submitButton").disabled = true;
-
-            // Optionally, change the button text to indicate it's being submitted
-            document.getElementById("submitButton").innerText = "Submitting...";
-
-            // Allow the form to be submitted
-            return true;
-        } else {
-            // Prevent form submission if not valid
-            return false;
-        }
-    }
-</script>
-
-
-
 </body>
 
 </html>

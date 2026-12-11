@@ -3975,6 +3975,7 @@ class Hr_profile extends AdminController
 			$data['employment_category'] = $this->staff_model->get_employment_category($id);
 			$data['member']->employment_category = $data['employment_category'];
 			$data['earned_leave_rate'] = $this->hr_profile_model->get_staff_earned_leave_display_rate($id);
+			$data['profile_leave_balance'] = $this->staff_model->get_staff_profile_leave_balance_summary($id);
 			$title = $member->firstname . ' ' . $member->lastname;
 
 			if ($data['group'] == 'profile') {
@@ -5910,6 +5911,69 @@ class Hr_profile extends AdminController
 	 * resignation procedures
 	 * @return [type]
 	 */
+	public function employee_resignation()
+	{
+		if (!is_staff_logged_in()) {
+			access_denied();
+		}
+		$this->load->helper('hr_profile/hr_resignation');
+		hr_resignation_ensure_schema();
+
+		$staffid = get_staff_user_id();
+		$data['title'] = 'Resignation';
+		$data['resignation'] = $this->hr_profile_model->get_resignation_procedure_by_staff($staffid);
+		$data['progress'] = hr_resignation_progress_percent($staffid);
+
+		$this->load->view('employee_resignation/portal', $data);
+	}
+
+	public function submit_employee_resignation()
+	{
+		if (!$this->input->post()) {
+			redirect(admin_url('hr_profile/employee_resignation'));
+		}
+		$this->load->helper('hr_profile/hr_resignation');
+		$result = hr_resignation_submit_employee_request(get_staff_user_id(), $this->input->post('resignation_reason', true));
+		set_alert($result['success'] ? 'success' : 'warning', $result['message']);
+		redirect(admin_url('hr_profile/employee_resignation'));
+	}
+
+	public function resignation_notice_decision($resignation_id, $choice = 'full')
+	{
+		$this->load->helper('hr_profile/hr_resignation');
+		$token = $this->input->get('token') ?: $this->input->post('token');
+		if ($choice === 'custom_form') {
+			$data['resignation_id'] = (int) $resignation_id;
+			$data['token'] = $token;
+			$data['title'] = 'Custom notice period';
+			$this->load->view('employee_resignation/custom_notice_form', $data);
+
+			return;
+		}
+		$result = hr_resignation_apply_notice_decision((int) $resignation_id, $choice, $token, $this->input->post('custom_notice_days'));
+		if ($this->input->post('custom_notice_days')) {
+			set_alert($result['success'] ? 'success' : 'warning', $result['message']);
+			redirect(admin_url('hr_profile/resignation_procedures'));
+		}
+		$data['title'] = 'Resignation decision';
+		$data['result'] = $result;
+		$this->load->view('employee_resignation/decision_result', $data);
+	}
+
+	public function rejoin_staff_member($staffid)
+	{
+		if (!has_permission('hrm_hr_records', '', 'create') && !is_admin()) {
+			access_denied('hrm_hr_records');
+		}
+		$this->load->helper('hr_profile/hr_resignation');
+		$result = hr_resignation_rejoin_staff((int) $staffid);
+		set_alert($result['success'] ? 'success' : 'warning', $result['message']);
+		if (!empty($result['new_staffid'])) {
+			redirect(admin_url('hr_profile/member/' . (int) $result['new_staffid']));
+		}
+		redirect(admin_url('hr_profile/member/' . (int) $staffid));
+	}
+
 	public function resignation_procedures()
 	{
 		$this->app_scripts->add('circle-progress-js', 'assets/plugins/jquery-circle-progress/circle-progress.min.js');

@@ -57,10 +57,10 @@
         }
     };
 
-    if (cv_link=='0') {
+    if (cv_link == '0') {
         validation_rules.cv_link = 'required';
-
     }
+
     appValidateForm($('#recruitment-candidate-form'), validation_rules);
 
     var addMoreWorkexperienceInputKey = $('.work_experience input[name*="from_date"]').length;

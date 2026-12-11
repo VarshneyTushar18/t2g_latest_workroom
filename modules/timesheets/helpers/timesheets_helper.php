@@ -1151,6 +1151,41 @@ function timesheets_can_hod_review_regularisation($creator_staff_id, $viewer_id 
 }
 
 /**
+ * Datatable scope for attendance regularization (pending manager tier).
+ * HR/admin see all; managers see their team (team_manage + hr_profile team list) and approval-chain rows.
+ *
+ * @param string $creator_column_sql e.g. tbltimesheets_additional_timesheet.creator
+ * @return string SQL fragment (leading AND) or empty string
+ */
+function timesheets_regularisation_datatable_scope_where($creator_column_sql)
+{
+	$viewer = (int) get_staff_user_id();
+	if (
+		is_admin($viewer)
+		|| has_permission('additional_timesheets_management', '', 'view')
+		|| timesheets_hr_can_view_all_staff($viewer)
+	) {
+		return '';
+	}
+
+	$team = timesheets_get_team_staff_ids($viewer);
+	if (!is_array($team) || empty($team)) {
+		$team = [$viewer];
+	}
+	$team = array_values(array_unique(array_filter(array_map('intval', $team))));
+	$in = implode(',', $team);
+	$pd = db_prefix();
+	$tbl = $pd . 'timesheets_additional_timesheet';
+
+	return ' AND ('
+		. $creator_column_sql . ' IN (' . $in . ')'
+		. ' OR ' . $viewer . ' IN (SELECT staffid FROM ' . $pd . 'timesheets_approval_details'
+		. ' WHERE rel_type = "additional_timesheets" AND rel_id = ' . $tbl . '.id)'
+		. ' OR EXISTS (SELECT 1 FROM ' . $pd . 'staff rs WHERE rs.staffid = ' . $creator_column_sql . ' AND rs.team_manage = ' . $viewer . ')'
+		. ')';
+}
+
+/**
  * Staff who may approve / reject leave applications.
  * Only: Sarabjeet Singh, Admin, Super Admin, HR / Super HR (not team managers).
  *

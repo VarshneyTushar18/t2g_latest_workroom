@@ -429,6 +429,7 @@
         <input type="hidden" name='sex' id='sex' value=''>
         <input type="hidden" name='martial_status' id='martial_status' value=''>
         <input type="hidden" name='email' id='email' value=''>
+        <input type="hidden" name="candidate_id" id="send_link_candidate_id" value="">
 
 
       </div>
@@ -527,8 +528,8 @@ $(document).ready(function() {
                 </td>`);
         }
 
-        // Send Link: enabled only if DOJ exists
-        if (candidate.doj) {
+        // Send Link: enabled when candidate status is Selected (6)
+        if (parseInt(candidate.status_id, 10) === 6) {
             row.append(`
                 <td>
                     <a class="btn btn-warning btn-sm" data-id="${candidate.id}" 
@@ -732,13 +733,10 @@ $(document).ready(function() {
 
     // Extract info from data-* attributes
     var staffId = event.getAttribute('data-id');
+    $('#send_link_candidate_id').val(staffId);
 
-    console.log(staffId);
-
-
-    // Make an AJAX request to fetch the personal details
     $.ajax({
-      url: '<?= base_url("interview_form/get_candidate_data") ?>', // Adjust this route as per your controller/method
+      url: '<?= base_url("interview_form/get_candidate_data") ?>',
       type: 'POST',
       data: {
         id: staffId
@@ -794,37 +792,40 @@ $(document).ready(function() {
   $(document).ready(function() {
     // When the button is clicked, open the modal and fetch the details
     $('#submit_onboarding_form').submit(function(e) {
-      // Get the candidate ID from the data-id attribute of the button
-      e.preventDefault(); // avoid to execute the actual submit of the form.
-
+      e.preventDefault();
       $('#send_link').modal('hide');
 
-      var form = $(this);
-      var actionUrl = form.attr('action');
-
-      // Make an AJAX request to fetch the personal details
+      var candidateId = $('#send_link_candidate_id').val();
       $.ajax({
-        url: '<?= base_url("/onboarding/personal_details") ?>', // Adjust this route as per your controller/method
+        url: admin_url + 'recruitment/send_candidate_onboarding_link',
         type: 'POST',
-        data: form.serialize(),
+        data: { candidate_id: candidateId },
+        dataType: 'json',
         success: function(response) {
-          console.log(response);
-          if (response == 'used') {
+          if (response && response.success) {
             Swal.fire({
-              title: "Email has already been sent",
-              
-              icon: "warning"
+              title: 'Success!',
+              text: response.message || 'Onboarding link sent to the candidate email.',
+              icon: 'success'
             });
+            if (typeof fetchCandidates === 'function') {
+              fetchCandidates(1);
+            }
           } else {
             Swal.fire({
-              title: "Success!",
-              text: "Email is sent successfully!",
-              icon: "success"
+              title: 'Could not send',
+              text: (response && response.message) ? response.message : 'Please try again.',
+              icon: 'warning'
             });
           }
         },
         error: function(xhr, status, error) {
-          console.error("Error: " + error);
+          console.error('Error: ' + error);
+          Swal.fire({
+            title: 'Error',
+            text: 'Failed to send onboarding link.',
+            icon: 'error'
+          });
         }
       });
     });

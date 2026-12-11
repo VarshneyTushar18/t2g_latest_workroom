@@ -325,6 +325,14 @@ class Tasks extends AdminController
                     ]);
                     die;
                 }
+                $createValidation = $this->validate_new_task_required_fields($data);
+                if ($createValidation !== true) {
+                    echo json_encode([
+                        'success' => false,
+                        'message' => $createValidation,
+                    ]);
+                    die;
+                }
                 $id      = $this->tasks_model->add($data);
                 $_id     = false;
                 $success = false;
@@ -1289,5 +1297,62 @@ class Tasks extends AdminController
 
             ajax_access_denied();
         }
+    }
+
+    /**
+     * Required fields when creating a task (repeat every and description stay optional).
+     *
+     * @param array $data
+     * @return true|string Error message or true if valid
+     */
+    private function validate_new_task_required_fields($data)
+    {
+        if (!isset($data['qty']) || trim((string) $data['qty']) === '') {
+            return _l('task_qty_required');
+        }
+        if (!isset($data['hourly_rate']) || trim((string) $data['hourly_rate']) === '') {
+            return _l('task_hourly_rate_required');
+        }
+        if (!isset($data['name']) || trim($data['name']) === '') {
+            return _l('task_name_required');
+        }
+        if (empty($data['startdate'])) {
+            return _l('task_startdate_required');
+        }
+        if (empty($data['duedate'])) {
+            return _l('task_duedate_required');
+        }
+        if (!isset($data['priority']) || $data['priority'] === '') {
+            return _l('task_priority_required');
+        }
+        if (empty($data['rel_type'])) {
+            return _l('task_related_to_required');
+        }
+        if (empty($data['rel_id'])) {
+            return _l('task_project_required');
+        }
+        if (empty($data['task_deptid'])) {
+            return _l('task_department_required');
+        }
+        if (empty($data['assignees']) || !is_array($data['assignees'])) {
+            return _l('task_assignees_required');
+        }
+        $assignees = array_filter($data['assignees'], function ($id) {
+            return $id !== '' && $id !== null;
+        });
+        if (count($assignees) === 0) {
+            return _l('task_assignees_required');
+        }
+        if (empty($data['followers']) || !is_array($data['followers'])) {
+            return _l('task_followers_required');
+        }
+        $followers = array_filter($data['followers'], function ($id) {
+            return $id !== '' && $id !== null;
+        });
+        if (count($followers) === 0) {
+            return _l('task_followers_required');
+        }
+
+        return true;
     }
 }

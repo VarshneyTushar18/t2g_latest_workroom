@@ -1899,13 +1899,7 @@ class timesheets extends AdminController
 
 
 
-				// Notify allowlisted approvers (HR/Admin/etc.) — in-app
-
-				$this->timesheets_model->notify_create_new_leave($result, $rel_type);
-
-				// Email once from PHP only (approvers + reporting manager).
-				$this->timesheets_model->send_leave_application_approver_emails($result, $rel_type, (int) $data['staff_id']);
-
+				// Two-tier approval: notify reporting manager only until they approve (then HR is notified on forward).
 				$this->timesheets_model->notify_manager_leave_application($result, (int) $data['staff_id']);
 
 				// Clear any leftover backup-mailer session so detail page does not send again.
@@ -3841,10 +3835,17 @@ class timesheets extends AdminController
 				if (!timesheets_can_final_approve_leave('', $applicant_id)) {
 					$msg = timesheets_staff_is_hr_or_accounts($applicant_id)
 						? 'Only Super Admin (Harpreet) can approve leave for HR / Accounts staff.'
-						: 'Only Super HR / HR / Sarabjeet / Admin / Super Admin can approve leave. HOD/managers must Forward.';
+						: 'Only Super HR / HR / Sarabjeet / Admin / Super Admin can approve leave. Reporting manager must approve first.';
 					echo json_encode([
 						'success' => false,
 						'message' => $msg,
+					]);
+					die();
+				}
+				if ((int) ($requisition->hod_forwarded ?? 0) !== 1) {
+					echo json_encode([
+						'success' => false,
+						'message' => 'This leave is still pending reporting manager approval.',
 					]);
 					die();
 				}
@@ -3871,7 +3872,7 @@ class timesheets extends AdminController
 				$ok = $this->timesheets_model->forward_leave_to_super_hr((int) $data['rel_id'], (int) get_staff_user_id(), $note);
 				echo json_encode([
 					'success' => (bool) $ok,
-					'message' => $ok ? 'Leave forwarded to Super HR successfully' : 'Could not forward leave',
+					'message' => $ok ? 'Sent to HR — status is waiting approval from HR' : 'Could not send leave to HR',
 				]);
 				die();
 			} else {
@@ -3911,7 +3912,7 @@ class timesheets extends AdminController
 				$ok = $this->timesheets_model->forward_additional_timesheet_to_hr((int) $data['rel_id'], (int) get_staff_user_id());
 				echo json_encode([
 					'success' => (bool) $ok,
-					'message' => $ok ? 'Regularization forwarded to Super HR successfully' : 'Could not forward regularization',
+					'message' => $ok ? 'Sent to HR — status is waiting approval from HR' : 'Could not send regularization to HR',
 				]);
 				die();
 			}
@@ -3951,7 +3952,14 @@ class timesheets extends AdminController
 				if (!timesheets_can_final_approve_attendance()) {
 					echo json_encode([
 						'success' => false,
-						'message' => 'Only HR / Super HR / Admin / Super Admin can approve regularization. HOD/managers must Forward.',
+						'message' => 'Only HR / Super HR / Admin / Super Admin can approve regularization. Reporting manager must approve first.',
+					]);
+					die();
+				}
+				if ((int) ($additional_timesheet->hod_forwarded ?? 0) !== 1) {
+					echo json_encode([
+						'success' => false,
+						'message' => 'This regularization is still pending reporting manager approval.',
 					]);
 					die();
 				}
@@ -4014,6 +4022,13 @@ class timesheets extends AdminController
 			$in_chain = is_array($check_leave) && isset($check_leave['staffid']) && in_array(get_staff_user_id(), (array) $check_leave['staffid']);
 			if (!$in_chain) {
 				$status = ((int) $data['approve'] === 1) ? 1 : 2;
+				if ($status === 1 && (int) ($requisition->hod_forwarded ?? 0) !== 1) {
+					echo json_encode([
+						'success' => false,
+						'message' => 'This leave is still pending reporting manager approval.',
+					]);
+					die();
+				}
 				$this->timesheets_model->update_approve_request($data['rel_id'], $data['rel_type'], $status);
 				$note = trim((string) ($data['note'] ?? $data['reason'] ?? ''));
 				$this->timesheets_model->notify_leave_decision_to_employee((int) $data['rel_id'], $status === 1, $note, (int) get_staff_user_id());
@@ -4028,6 +4043,18 @@ class timesheets extends AdminController
 		$check_approve_status = $this->timesheets_model->check_approval_details($data['rel_id'], $data['rel_type']);
 
 		if (isset($data['approve']) && is_array($check_approve_status) && isset($check_approve_status['staffid']) && in_array(get_staff_user_id(), $check_approve_status['staffid'])) {
+
+			if (
+				(int) ($data['approve'] ?? 0) === 1
+				&& $requisition
+				&& (int) ($requisition->hod_forwarded ?? 0) !== 1
+			) {
+				echo json_encode([
+					'success' => false,
+					'message' => 'This leave is still pending reporting manager approval.',
+				]);
+				die();
+			}
 
 			$success = $this->timesheets_model->update_approval_details($check_approve_status['id'], $data);
 
@@ -4647,7 +4674,11 @@ class timesheets extends AdminController
 
 		if (isset($check_approve_status['staffid'])) {
 
-			if (in_array(get_staff_user_id(), $check_approve_status['staffid']) && timesheets_can_final_approve_attendance()) {
+			if (
+				in_array(get_staff_user_id(), $check_approve_status['staffid'])
+				&& timesheets_can_final_approve_attendance()
+				&& (int) ($additional_timesheets->hod_forwarded ?? 0) === 1
+			) {
 
 				$html .= '<div class="btn-group pull-left" >
 
@@ -4681,7 +4712,11 @@ class timesheets extends AdminController
 
 			</div>';
 			}
-		} elseif ((int) $additional_timesheets->status === 0 && timesheets_can_final_approve_attendance()) {
+		} elseif (
+			(int) $additional_timesheets->status === 0
+			&& timesheets_can_final_approve_attendance()
+			&& (int) ($additional_timesheets->hod_forwarded ?? 0) === 1
+		) {
 			$html .= '<div class="btn-group pull-left" >
 
 			<a href="#" class="btn btn-success dropdown-toggle " data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">' . _l('approve') . '<span class="caret"></span></a>
@@ -4716,9 +4751,9 @@ class timesheets extends AdminController
 		} elseif ((int) $additional_timesheets->status === 0 && timesheets_can_hod_review_regularisation((int) $additional_timesheets->creator)) {
 			$already_fwd = (int) ($additional_timesheets->hod_forwarded ?? 0) === 1;
 			if ($already_fwd) {
-				$html .= '<span class="btn btn-info pull-left disabled margin-right-5">Forwarded to Super HR</span>';
+				$html .= '<span class="btn btn-info pull-left disabled margin-right-5">Waiting approval from HR</span>';
 			} else {
-				$html .= '<a href="#" data-loading-text="' . _l('wait_text') . '" onclick="forward_regularisation_request(' . $additional_timesheets->id . '); return false;" class="btn btn-info pull-left margin-right-5">Forward to Super HR</a>';
+				$html .= '<a href="#" data-loading-text="' . _l('wait_text') . '" onclick="forward_regularisation_request(' . $additional_timesheets->id . '); return false;" class="btn btn-success pull-left margin-right-5">' . _l('approve') . '</a>';
 			}
 			$html .= '<a href="#" data-loading-text="' . _l('wait_text') . '" onclick="deny_request(' . $additional_timesheets->id . ',\'additional_timesheets\'); return false;" class="btn btn-warning pull-left">' . _l('deny') . '</a>';
 		}

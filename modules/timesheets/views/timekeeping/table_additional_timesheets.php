@@ -35,10 +35,10 @@ $sTable       = $tbl;
 $join = ['LEFT JOIN ' . db_prefix() . 'staff b ON b.staffid = ' . $tbl . '.creator'];
 $where = [];
 
-if (!is_admin() && !has_permission('additional_timesheets_management', '', 'view')) {
-    if (!$this->ci->input->post('chose_ats') || $this->ci->input->post('chose_ats') == 'all') {
-        array_push($where, timesheet_staff_manager_query('additional_timesheets_management', 'creator', 'AND'));
-        array_push($where, 'OR (' . get_staff_user_id() . ' in (select staffid from ' . db_prefix() . 'timesheets_approval_details where rel_type = "additional_timesheets" and rel_id = ' . $tbl . '.id))');
+if (!$this->ci->input->post('chose_ats') || $this->ci->input->post('chose_ats') == 'all') {
+    $scope = timesheets_regularisation_datatable_scope_where($tbl . '.creator');
+    if ($scope !== '') {
+        array_push($where, $scope);
     }
 }
 
@@ -98,7 +98,9 @@ foreach ($rResult as $aRow) {
     $row_id = (int) $aRow['id'];
     $user_id = get_staff_user_id();
     $creator_id = (int) ($aRow['creator_id'] ?? $aRow['creator'] ?? 0);
-    $can_bulk_approve = (int) $aRow['status'] === 0 && timesheets_can_final_approve_attendance($user_id);
+    $can_bulk_approve = (int) $aRow['status'] === 0
+        && !empty($aRow['hod_forwarded'])
+        && timesheets_can_final_approve_attendance($user_id);
     if ($can_bulk_approve) {
         $cb_id = 'reg_approve_' . $row_id;
         $row[] = '<div class="checkbox"><input type="checkbox" id="' . $cb_id . '" class="reg-approve-check" value="' . $row_id . '"><label for="' . $cb_id . '"></label></div>';
@@ -176,7 +178,7 @@ foreach ($rResult as $aRow) {
         }
         $row[] = $statusHtml;
     } elseif (!empty($aRow['hod_forwarded'])) {
-        $row[] = '<span class="label label-info">Forwarded to Super HR</span>';
+        $row[] = '<span class="label label-info">Waiting approval from HR</span>';
     } else {
         $row[] = '<span class="label label-warning">Pending</span>';
     }
@@ -185,12 +187,12 @@ foreach ($rResult as $aRow) {
     $options = '<div class="tw-flex tw-flex-wrap tw-items-center tw-gap-1">';
 
     if ((int) $aRow['status'] === 0) {
-        if (timesheets_can_final_approve_attendance($user_id)) {
+        if (timesheets_can_final_approve_attendance($user_id) && !empty($aRow['hod_forwarded'])) {
             $options .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('approve') . '" onclick="approve_request(' . $row_id . ',\'' . $rel_type . '\'); return false;" class="btn btn-success btn-icon btn-sm"><i class="fa fa-check"></i></span>';
             $options .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('deny') . '" onclick="deny_request(' . $row_id . ',\'' . $rel_type . '\'); return false;" class="btn btn-danger btn-icon btn-sm"><i class="fa fa-times"></i></span>';
         } elseif (timesheets_can_hod_review_regularisation($creator_id, $user_id)) {
             if (empty($aRow['hod_forwarded'])) {
-                $options .= '<span data-placement="top" data-toggle="tooltip" data-title="Forward to Super HR" onclick="forward_regularisation_request(' . $row_id . '); return false;" class="btn btn-info btn-icon btn-sm"><i class="fa fa-share"></i></span>';
+                $options .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('approve') . '" onclick="forward_regularisation_request(' . $row_id . '); return false;" class="btn btn-success btn-icon btn-sm"><i class="fa fa-check"></i></span>';
             }
             $options .= '<span data-placement="top" data-toggle="tooltip" data-title="' . _l('deny') . '" onclick="deny_request(' . $row_id . ',\'' . $rel_type . '\'); return false;" class="btn btn-danger btn-icon btn-sm"><i class="fa fa-times"></i></span>';
         }

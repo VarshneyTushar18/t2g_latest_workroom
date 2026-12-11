@@ -60,4 +60,14 @@
 </div>
 </div>
 </div>
+
+<?php if (!empty($profile_leave_balance)) { ?>
+<div class="panel panel-default mtop15">
+  <div class="panel-heading">Leave balance</div>
+  <div class="panel-body">
+    <?php $this->load->view('admin/staff/includes/profile_leave_balance'); ?>
+  </div>
+</div>
+<?php } ?>
+
 <div class="clearfix"></div>

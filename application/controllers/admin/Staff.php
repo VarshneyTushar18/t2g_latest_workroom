@@ -308,6 +308,8 @@ class Staff extends AdminController
             blank_page('Staff Member Not Found', 'danger');
         }
 
+        $data['profile_leave_balance'] = $this->staff_model->get_staff_profile_leave_balance_summary($id);
+
         $this->load->model('departments_model');
         $data['staff_departments'] = $this->departments_model->get_staff_departments($data['staff_p']->staffid);
         $data['departments'] = $this->departments_model->get();
@@ -803,6 +805,53 @@ class Staff extends AdminController
             'message' => $saved > 0
                 ? ('Updated earned leave for ' . $saved . ' employee(s).')
                 : 'Could not save earned leave.',
+            'saved' => $saved,
+        ]);
+        die;
+    }
+
+    /**
+     * AJAX: deduct lapse days from selected staff leave balance for a month.
+     */
+    public function leave_lapse_bulk()
+    {
+        $this->load->helper('timesheets/timesheets');
+        if (!timesheets_hr_can_view_all_staff()) {
+            ajax_access_denied();
+        }
+
+        $staff_ids = $this->input->post('staffids');
+        if (!is_array($staff_ids)) {
+            $single = (int) $this->input->post('staff_id');
+            $staff_ids = $single > 0 ? [$single] : [];
+        }
+        $staff_ids = array_values(array_filter(array_map('intval', $staff_ids)));
+
+        $month = (int) $this->input->post('month');
+        $year = (int) $this->input->post('year');
+        $lapse_days = $this->input->post('lapse_days');
+        if ($lapse_days === null || $lapse_days === '') {
+            $lapse_days = $this->input->post('earned_days');
+        }
+
+        if (empty($staff_ids) || $month < 1 || $month > 12 || $year < 2000 || $lapse_days === null || $lapse_days === '') {
+            echo json_encode(['success' => false, 'message' => 'Staff, month, year and lapse days are required.']);
+            die;
+        }
+
+        $lapse_days = round((float) $lapse_days, 2);
+        if ($lapse_days <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Enter a lapse amount greater than 0.']);
+            die;
+        }
+
+        $saved = $this->staff_model->bulk_apply_leave_lapse($staff_ids, $month, $year, $lapse_days);
+
+        echo json_encode([
+            'success' => $saved > 0,
+            'message' => $saved > 0
+                ? ('Deducted ' . $lapse_days . ' day(s) from leave balance for ' . $saved . ' employee(s).')
+                : 'Could not apply leave lapse.',
             'saved' => $saved,
         ]);
         die;
