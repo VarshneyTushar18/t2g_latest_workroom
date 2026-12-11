@@ -1,12 +1,16 @@
 <?php
 /**
- * Delete Not Started (status=1) tasks not linked to a project.
+ * Delete tasks not linked to a project, filtered by status.
  *
- * Criteria: status = 1 AND (rel_type IS NULL OR rel_type = '' OR rel_type <> 'project')
+ * Project rule: rel_type IS NULL OR rel_type = '' OR rel_type <> 'project'
  *
  * Usage:
  *   php _deploy/cli_delete_not_started_tasks_without_project.php
- *   php _deploy/cli_delete_not_started_tasks_without_project.php --execute
+ *   php _deploy/cli_delete_not_started_tasks_without_project.php --statuses=4,5
+ *   php _deploy/cli_delete_not_started_tasks_without_project.php --statuses=1,4,5 --execute
+ *
+ * Status IDs (Perfex): 1 = Not Started, 4 = In Progress, 5 = Complete
+ * Default --statuses: 1 (backward compatible)
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -16,6 +20,30 @@ if (PHP_SAPI !== 'cli') {
 
 $execute = in_array('--execute', $argv, true);
 $batchSize = 500;
+$statuses = [1];
+$allowed = [1, 4, 5];
+
+foreach ($argv as $arg) {
+    if (strncmp($arg, '--statuses=', 11) === 0) {
+        $parts = explode(',', substr($arg, 11));
+        $statuses = [];
+        foreach ($parts as $p) {
+            $s = (int) trim($p);
+            if ($s <= 0 || !in_array($s, $allowed, true)) {
+                fwrite(STDERR, "Invalid status in --statuses: {$p} (use 1, 4, and/or 5)" . PHP_EOL);
+                exit(1);
+            }
+            $statuses[] = $s;
+        }
+        $statuses = array_values(array_unique($statuses));
+    }
+}
+
+$statusLabels = [
+    1 => 'Not Started',
+    4 => 'In Progress',
+    5 => 'Complete',
+];
 
 $base = dirname(__DIR__);
 define('BASEPATH', $base . DIRECTORY_SEPARATOR);
@@ -34,7 +62,8 @@ if ($mysqli->connect_error) {
 }
 $mysqli->set_charset(APP_DB_CHARSET ?? 'utf8mb4');
 
-$whereSql = 'status = 1 AND (rel_type IS NULL OR rel_type = \'\' OR rel_type <> \'project\')';
+$statusIn = implode(',', array_map('intval', $statuses));
+$whereSql = 'status IN (' . $statusIn . ') AND (rel_type IS NULL OR rel_type = \'\' OR rel_type <> \'project\')';
 
 function count_matching(mysqli $db, string $whereSql): int
 {
@@ -87,16 +116,32 @@ function delete_tasks_batch(mysqli $db, array $ids): void
     }
 }
 
-$total = count_matching($mysqli, $whereSql);
+$labelParts = [];
+foreach ($statuses as $s) {
+    $labelParts[] = $statusLabels[$s] . " ({$s})";
+}
+
 echo 'Database: ' . APP_DB_NAME . ' @ ' . APP_DB_HOSTNAME . PHP_EOL;
-echo 'Not Started tasks without project: ' . $total . PHP_EOL;
+echo 'Statuses: ' . implode(', ', $labelParts) . PHP_EOL;
+echo 'Scope: tasks with no project link' . PHP_EOL;
+
+$byStatus = $mysqli->query(
+    'SELECT status, COUNT(*) AS c FROM tbltasks WHERE ' . $whereSql . ' GROUP BY status ORDER BY status'
+);
+while ($row = $byStatus->fetch_assoc()) {
+    $sid = (int) $row['status'];
+    echo '  ' . ($statusLabels[$sid] ?? $sid) . ': ' . $row['c'] . PHP_EOL;
+}
+
+$total = count_matching($mysqli, $whereSql);
+echo 'Total matching rows: ' . $total . PHP_EOL;
 
 if ($total === 0) {
     exit(0);
 }
 
-$sample = $mysqli->query('SELECT id, name FROM tbltasks WHERE ' . $whereSql . ' ORDER BY id ASC LIMIT 5');
-echo 'Sample: ';
+$sample = $mysqli->query('SELECT id, status, name FROM tbltasks WHERE ' . $whereSql . ' ORDER BY id ASC LIMIT 5');
+echo 'Sample IDs: ';
 while ($row = $sample->fetch_assoc()) {
     echo $row['id'] . ' ';
 }

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run not-started / no-project task delete script on MilesWeb staging (dry-run or --execute)."""
+"""Run no-project task delete script on MilesWeb staging (dry-run or --execute).
+
+Extra args are passed to PHP, e.g.:
+  py _staging_delete_not_started_no_project.py --statuses=4,5
+  py _staging_delete_not_started_no_project.py --statuses=4,5 --execute
+"""
 import os
 import sys
 
@@ -15,12 +20,13 @@ LOCAL_SCRIPT = os.path.join(ROOT, SCRIPT_REL)
 
 def main() -> int:
     execute = "--execute" in sys.argv
+    passthrough = [a for a in sys.argv[1:] if a != "--execute"]
     password = os.environ.get("STAGING_SSH_PASSWORD")
     if not password:
         print("Set STAGING_SSH_PASSWORD to run against staging.", file=sys.stderr)
         return 2
 
-    flags = "--execute" if execute else ""
+    flags = " ".join(passthrough + (["--execute"] if execute else []))
     cmd = f"cd {REMOTE_ROOT} && php {SCRIPT_REL} {flags}".strip()
 
     client = paramiko.SSHClient()
